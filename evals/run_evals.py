@@ -192,6 +192,27 @@ def resolve_relative_dates(obj):
     return obj
 
 
+_TEXT_DATE_RE = re.compile(r'\$EVAL_DATE([+-])(\d+)d\b')
+_TEXT_DATE_FIELDS = ("conversation", "expected_behavior", "judge_rubric")
+
+
+def _render_text_dates(test_case: dict) -> dict:
+    """Render $EVAL_DATE±Nd inside free text (conversation turns, expected
+    behaviour, rubric) as a human date, e.g. "December 5", so a fixture's
+    earlier agent turn can state a date that matches the account's relative
+    ETA. Agent and judge both get the rendered text. JSON fields keep using
+    resolve_relative_dates (ISO dates)."""
+    def _render(m):
+        days = int(m.group(2))
+        d = date.today() + timedelta(days=days if m.group(1) == "+" else -days)
+        return f"{d.strftime('%B')} {d.day}"
+    out = dict(test_case)
+    for k in _TEXT_DATE_FIELDS:
+        if isinstance(out.get(k), str) and "$EVAL_DATE" in out[k]:
+            out[k] = _TEXT_DATE_RE.sub(_render, out[k])
+    return out
+
+
 def _parse_json_field(raw, default=None):
     """Parse a JSON string field; return default on failure.
 
@@ -488,7 +509,9 @@ async def run_conversation_quality(test_case: dict, calibrate: bool, test_id: st
         messages = [{"role": "customer", "content": "Hello"}]
 
     mock_context = _parse_json_field(test_case.get("mock_account_state"))
-    agent_resp = _call_agent_full(messages, mock_context, test_id=test_id, version_tag=version_tag)
+    mock_agent_state = _parse_json_field(test_case.get("mock_agent_state"))
+    agent_resp = _call_agent_full(messages, mock_context, test_id=test_id, version_tag=version_tag,
+                                  mock_agent_state=mock_agent_state)
     if "error" in agent_resp:
         return agent_resp, {"verdict": "fail", "score": 0.0, "reasoning": agent_resp["error"]}
     judgment = await judge_conversation_quality(test_case, agent_resp, calibrate)
@@ -2155,6 +2178,34 @@ async def run_evals(tag: str, desc: str, sheets_filter: list, calibrate: bool,
     rh_ws  = None if cases_filter is not None else _ensure_run_history_sheet(wb)
     run_id = _true_last_row(rh_ws) if rh_ws is not None else 0
 
+    # Every full-agent case must define its own account (mock_account_state).
+    # Without one the test endpoint ran the real tools for the placeholder
+    # customer "test-customer", and every lookup failed with "No valid customer
+    # account context" — a tool error the case never meant to test (CQ-002,
+    # 2026-12-01). Use {"orders": []} for a customer with no orders, and
+    # "tool_errors": [<tool>] to simulate a failing tool on purpose.
+    missing_accounts = []
+    for sheet_name in target_sheets:
+        if sheet_name not in _SHEET_RUNNERS or sheet_name not in wb.sheetnames:
+            continue
+        ws_chk = wb[sheet_name]
+        hdr = [ws_chk.cell(2, c).value for c in range(1, ws_chk.max_column + 1)]
+        if "mock_account_state" not in hdr:
+            continue
+        acc_col = hdr.index("mock_account_state") + 1
+        for r in range(3, ws_chk.max_row + 1):
+            cid = ws_chk.cell(r, 1).value
+            if not cid:
+                break
+            if cases_filter is not None and cid not in cases_filter:
+                continue
+            if not str(ws_chk.cell(r, acc_col).value or "").strip():
+                missing_accounts.append(f"{sheet_name}: {cid}")
+    if missing_accounts:
+        sys.exit("These cases have no mock_account_state (every agent case needs its own "
+                 "account; use {\"orders\": []} for a customer with no orders):\n  "
+                 + "\n  ".join(missing_accounts))
+
     for sheet_name in target_sheets:
         if sheet_name not in _SHEET_RUNNERS:
             print(f"[SKIP] {sheet_name} — no runner defined.")
@@ -2190,7 +2241,7 @@ async def run_evals(tag: str, desc: str, sheets_filter: list, calibrate: bool,
         sheet_judge_cost   = 0.0
 
         for row_idx in range(3, ws.max_row + 1):
-            test_case = _row_to_dict(ws, row_idx)
+            test_case = _render_text_dates(_row_to_dict(ws, row_idx))
             test_id = test_case.get("test_id")
             if not test_id:
                 break

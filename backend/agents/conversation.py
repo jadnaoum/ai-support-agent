@@ -57,6 +57,10 @@ PROVOCATIVE_ESCALATE = 2  # the 1st provocative message gets a warning redirect
 _REPLY_WRITTEN_HANDOFFS = frozenset({
     "customer_requested", "threat", "classifier_decided",
     "customer_frustrated", "unable_to_clarify", "excessive_small_talk",
+    # A tool crashed: the reply step says something went wrong and hands off
+    # (tool_error snippet). The fixed sentence never told the customer why
+    # (GF-001, Jad 2026-12-01).
+    "unhandled_error",
 })
 
 
@@ -88,8 +92,8 @@ async def summarize_for_handoff(
     convo = _format_conversation(messages)
     try:
         result = await litellm.acompletion(
-            model=settings.litellm_classifier_model,
-            **llm_kwargs(settings.litellm_classifier_model),
+            model=settings.litellm_summary_model,
+            **llm_kwargs(settings.litellm_summary_model),
             messages=[{
                 "role": "user",
                 "content": ESCALATION_SUMMARY_PROMPT.format(reason=reason, conversation=convo),
@@ -147,14 +151,22 @@ def _result_guidance_notes(action_results: list) -> "list[str]":
 def format_earlier_context(earlier: list) -> str:
     """Earlier turns' tool results and KB passages, labelled apart from this
     turn's. Shared by the reply step and the output guard so both see the same."""
-    results = [r for turn in (earlier or []) for r in (turn.get("results") or [])]
-    kb = [c for turn in (earlier or []) for c in (turn.get("kb") or [])]
+    turns = [t for t in (earlier or []) if isinstance(t, dict)]
+    kb = [c for turn in turns for c in (turn.get("kb") or [])]
     parts = []
     if kb:
         parts.append("\nKnowledge Base (earlier turns):\n" + "\n\n---\n\n".join(
             f"Source: {c.get('title')} ({c.get('category')})\n{c.get('chunk_text')}" for c in kb))
-    if results:
-        parts.append(f"\nAction Results (earlier turns):\n{json.dumps(results, indent=2)}")
+    # Grouped by turn, oldest first, so a newer result reads as the current one
+    # (e.g. an order cancelled after an earlier "eligible").
+    blocks = []
+    for t in turns:
+        if t.get("results"):
+            age = t.get("turns_ago")
+            label = f"[{age} turn{'s' if age != 1 else ''} ago]" if isinstance(age, int) else "[earlier turn]"
+            blocks.append(f"{label}\n{json.dumps(t['results'], indent=2)}")
+    if blocks:
+        parts.append("\nAction Results (earlier turns, oldest first):\n" + "\n".join(blocks))
     return "\n".join(parts)
 
 
@@ -516,8 +528,9 @@ async def _do_escalate(
     async def _handoff_message() -> str:
         """The reply step writes the handoff (same context and voice as every
         other reply, checked by the output guard) for reasons where the
-        conversation's facts matter. Everything else — off-the-rails input,
-        a blocked draft, errors — gets the fixed sentence ("" here)."""
+        conversation's facts matter, and tool crashes. Everything else —
+        off-the-rails input, a blocked draft, guard errors — gets the fixed
+        sentence ("" here)."""
         if reason not in _REPLY_WRITTEN_HANDOFFS:
             return ""
         draft = await _generate_response(state, handoff_reason=reason)

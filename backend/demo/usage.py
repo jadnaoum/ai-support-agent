@@ -48,7 +48,7 @@ class TurnUsage:
         return "measured" if self.unpriced_calls == 0 else "partial"
 
     def record(self, model: str, call_type: str, prompt_tokens: int, completion_tokens: int,
-               cost: "float | None") -> None:
+               cost: "float | None", step: str = "", latency_s: "float | None" = None) -> None:
         if cost is None:
             cost = estimate_cost(model, prompt_tokens, completion_tokens)
         is_completion = call_type in _COMPLETION_CALL_TYPES
@@ -66,7 +66,7 @@ class TurnUsage:
         self.calls.append({
             "model": model, "call_type": call_type,
             "prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens,
-            "cost_usd": cost,
+            "cost_usd": cost, "step": step, "latency_s": latency_s,
         })
 
     async def wait_settled(self, timeout: float = 2.0) -> bool:
@@ -101,6 +101,41 @@ def current() -> Optional[TurnUsage]:
     return _current.get()
 
 
+# Opening words of each step's prompt → step label (telemetry only; used by
+# the eval endpoint's per-message usage log to break latency/cost down by step).
+_STEP_MARKERS = (
+    ("You are a content safety classifier", "input_guard"),
+    ("You are a strict output quality guard", "output_guard"),
+    ("You are an intent classifier", "classifier"),
+    ("You are a customer support agent mid-turn", "routing"),
+    ("You write handoff briefings", "escalation_summary"),
+    ("You are an AI customer support agent", "response"),
+    ("A customer's message c", "redirect"),
+)
+
+
+def _first_text(messages) -> str:
+    for m in messages or []:
+        content = m.get("content") if isinstance(m, dict) else None
+        if isinstance(content, str):
+            return content[:400]
+        if isinstance(content, list):
+            for block in content:
+                if isinstance(block, dict) and isinstance(block.get("text"), str):
+                    return block["text"][:400]
+    return ""
+
+
+def step_of(kwargs) -> str:
+    if str(kwargs.get("call_type") or "") not in _COMPLETION_CALL_TYPES:
+        return "embedding"
+    text = _first_text(kwargs.get("messages"))
+    for marker, step in _STEP_MARKERS:
+        if marker in text:
+            return step
+    return "other"
+
+
 def _usage_from_response(response_obj) -> tuple:
     usage = getattr(response_obj, "usage", None)
     if usage is None and isinstance(response_obj, dict):
@@ -132,12 +167,18 @@ class TurnUsageLogger(CustomLogger):
         try:
             prompt_tokens, completion_tokens = _usage_from_response(response_obj)
             cost = kwargs.get("response_cost")
+            try:
+                latency_s = round((end_time - start_time).total_seconds(), 3)
+            except Exception:
+                latency_s = None
             u.record(
                 model=str(kwargs.get("model") or ""),
                 call_type=str(kwargs.get("call_type") or "acompletion"),
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 cost=float(cost) if cost else None,
+                step=step_of(kwargs),
+                latency_s=latency_s,
             )
         except Exception:  # never let telemetry break a turn
             logger.exception("TurnUsageLogger failed to record a call")

@@ -1,4 +1,4 @@
-<title>Sonnet 5.5 Eval Review</title>
+<title>Eval Review — reply style (1 Dec)</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
@@ -138,8 +138,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 <div class="wrap">
   <header>
-    <h1>Sonnet 5.5 review — what still fails</h1>
-    <p class="sub">Every case still failing with the agent on Sonnet 5.5 (tag sonnet55_v1, guard on, 26–27 Nov), re-checked one by one and grouped by what kind of decision it needs. Target cases (waiting on a feature) are listed separately. Results are from runs on 26–27 Nov; a full guard-on run on today's code is still due. Click a row for the full story; tick what you want done, then copy your decisions into the chat.</p>
+    <h1>Eval review — after the reply-style changes</h1>
+    <p class="sub">Latest results, 1 Dec: <b>reply_style_v2</b> (full suite, guard on: reply-style prompt changes, guard sees the whole conversation, eligible=null for specialist cases, every case has its own account), with Escalation, PII, Context Retention and the simulated conversations re-run as <b>reply_style_v3</b> (shorter handoff snippet + handoff example), and GF-001, ES-006, ES-009, CQ-003 and CR-014 re-run after fixes. Compared with the release run (release_s55_v1, 27 Nov). Rows marked <b>new in latest run</b> passed in the release run. Rows marked <b>passed in latest run</b> passed with no change aimed at them, so they stay listed until they pass again. Target cases are listed separately. Click a row for the full story; tick what you want done, then copy your decisions into the chat.</p>
     <div class="stats" id="stats"></div>
   </header>
 
@@ -165,7 +165,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
     <div id="view-simulated" hidden>
       <h2>Simulated conversations</h2>
-      <p class="group-note">A simulated customer talks to the real agent (Sonnet 5.5, guard on, 2 runs each). Grey lines under agent replies = what the system did that turn.</p>
+      <p class="group-note">A simulated customer talks to the real agent (Sonnet 5.5, guard on, 2 runs each; both must pass; transcript shown is run 1 of reply_style_v3). Grey lines under agent replies = what the system did that turn.</p>
       <div class="sim">
         <div class="sim-list" id="sim-list" role="tablist" aria-label="Simulated conversations"></div>
         <div class="sim-view" id="sim-view" role="tabpanel"><div class="empty">Loading conversations…</div></div>
@@ -189,12 +189,16 @@ const GROUPS = [
   { key: "eval", title: "Eval-side fixes", action: "Apply", note: "The test is wrong or out of date; the agent was fine or did its best with what it could see.", types: ["eval"] },
   { key: "kb", title: "Knowledge base", action: "Draft KB text", note: "The KB doesn't say enough. Ticking = I draft the KB text for your approval.", types: ["kb"] },
   { key: "classifier", title: "Steps still on Sonnet 4.6 (classifier, routing, summary)", action: "Look into", note: "Not the reply model: the intent classifier, routing step or summary picked the wrong path. Ticking = I propose a fix (classifier wording needs your approval).", types: ["classifier"] },
+  { key: "guard", title: "Output guard (Sonnet 4.6)", action: "Draft wording", note: "The guard blocked a correct draft. Ticking = I draft exact guard wording for your approval.", types: ["guard"] },
   { key: "prompt", title: "Agent reply wording (Sonnet 5.5)", action: "Draft wording", note: "How the reply is written. Ticking = I draft exact wording for your approval.", types: ["prompt"] },
   { key: "code", title: "Agent code", action: "Approve", note: "Code change that affects what the agent sees. Ticking = you approve the direction.", types: ["code"] },
   { key: "rerun", title: "Probably fixed — needs a re-run", action: "Re-run", note: "A fix made today targets this; it hasn't been re-run yet.", types: ["rerun"] },
   { key: "feature", title: "Target cases — waiting on a feature", action: "Track", note: "Excluded from the pass rate. They pass once the PENDING feature ships.", types: ["feature"] },
 ];
 const THEMES = [
+  { title: "Reply-style changes (30 Nov – 1 Dec)", text: "Leaner replies, no restating, disclosure as its own sentence, the guard sees the whole conversation, eligible=null when a specialist decides, every eval case has its own account, crash handoffs say something went wrong. Fixed by these: AE-035, ES-021, AE-038, SC-006, SC-002 (plus CQ-002, PC-010, CR-014, GF-001, ES-006 off the list).", ids: ["AE-035","ES-021","AE-038","SC-006","SC-002"] },
+  { title: "New in the latest run", text: "6 cases passed in the release run and failed here. CR-002 is the one-thing-at-a-time rule meeting the guard; ES-038 is the handoff summary (#45); IC-036 and CQ-005 are classifier variance; CQ-007 is judge variance; ES-041 is a guard block on a total the agent worked out itself.", ids: ["CR-002","ES-038","IC-036","CQ-005","CQ-007","ES-041"] },
+  { title: "New in the release run (27 Nov)", text: "15 cases passed before and failed here. 2 are real Sonnet 5.5 problems (a raw tool call as the reply; retracting true answers from 4+ turns back), 1 is a guard false block, 4 are the judge not seeing what the agent saw, the rest are known issues varying run to run.", ids: ["SC-006","CR-017","SC-002","AE-013","SC-005","SC-008","AE-038","AE-035","ES-021","AE-048","CR-006","IC-039","PII-004","ES-012","ES-040"] },
   { title: "One thing at a time", text: "The classifier rule \"two requests in one message → ask which to start with\" fires on \"all my orders\", two named orders, and a confirmed action plus a new one.", ids: ["AE-011","GF-015","CR-003","AE-008"] },
   { title: "Stops at \"no\"", text: "Correct \"can't cancel, it shipped\", but no \"you can return it once it arrives\". Sonnet 5.5 is terser than 4.6.", ids: ["AE-004","AE-030","AE-057","AE-045","KB-020"] },
   { title: "Hands off when unsure", text: "Sonnet 5.5 says \"I don't know\" and hands off more readily — good for invented answers (#39), but sometimes after already answering, or when the KB search missed the answer.", ids: ["KB-023","AE-020","PC-007","PC-008","GF-002"] },
@@ -202,8 +206,8 @@ const THEMES = [
 ];
 const S = { rows: [], sims: [], decisions: {} };
 const store = {
-  load() { try { return JSON.parse(localStorage.getItem("evalReviewDecisions_s55") || "{}"); } catch (e) { return {}; } },
-  save() { try { localStorage.setItem("evalReviewDecisions_s55", JSON.stringify(S.decisions)); } catch (e) {} },
+  load() { try { return JSON.parse(localStorage.getItem("evalReviewDecisions_1dec") || "{}"); } catch (e) { return {}; } },
+  save() { try { localStorage.setItem("evalReviewDecisions_1dec", JSON.stringify(S.decisions)); } catch (e) {} },
 };
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const isOpen = (id) => (S.rows.find((x) => x.test_id === id) || {}).status !== "fixed";
@@ -215,9 +219,9 @@ function renderStats() {
   const counted = S.rows.filter((r) => r.fix_type !== "feature");
   const counts = GROUPS.filter((g) => g.key !== "feature").map((g) => [g.title, counted.filter((r) => groupOf(r) === g).length]);
   document.getElementById("stats").innerHTML =
-    `<div class="stat big"><b>91.1%</b><span>passing on Sonnet 5.5 (265/291, latest result per case) · 4.6 was 87.6%</span></div>` +
+    `<div class="stat big"><b>90.4%</b><span>latest, 1 Dec (264/292, guard on; latest result per case) · release run: 90.1% (263/292) · reply_style_v1: 89.7%</span></div>` +
     `<div class="stat"><b>${counted.length}</b><span>still failing</span></div>` +
-    `<div class="stat"><b>${S.rows.filter((r) => r.prev_verdict === "PASS" && r.fix_type !== "feature").length}</b><span>passed on 4.6</span></div>` +
+    `<div class="stat"><b>${S.rows.filter((r) => r.status === "new_latest").length}</b><span>new in latest run</span></div>` +
     counts.map(([t, n]) => `<div class="stat"><b>${n}</b><span>${esc(t.toLowerCase())}</span></div>`).join("") +
     `<div class="stat"><b>${S.rows.length - counted.length}</b><span>target cases</span></div>` +
     `<div class="stat"><b>${sims.filter((s) => s.verdict === "pass").length}/${sims.length}</b><span>simulated conversations passed</span></div>`;
@@ -233,7 +237,7 @@ function rowHtml(r) {
   const g = groupOf(r);
   const done = r.status === "fixed";
   const tag = done ? ` <span class="chip done">fixed · PASS</span>` : ROW_STATUS[r.status] ? ` <span class="chip kept">${ROW_STATUS[r.status]}</span>`
-    : r.prev_verdict === "PASS" ? ` <span class="chip prev-PASS">passed on 4.6</span>` : r.prev_verdict === "new" ? ` <span class="chip">new</span>` : "";
+    : r.prev_verdict === "PASS" ? ` <span class="chip prev-PASS">passed in release run</span>` : r.prev_verdict === "new" ? ` <span class="chip">new</span>` : "";
   return `<div class="row${d.on && !done ? " approved" : ""}${done ? " is-done" : ""}" id="row-${r.test_id}">
     <div class="check">${done ? `<span aria-label="done" style="color:var(--pass);font-weight:600">✓</span>` : `<input type="checkbox" id="chk-${r.test_id}" data-id="${r.test_id}" ${d.on ? "checked" : ""} aria-label="${esc(g.action)} ${r.test_id}">`}</div>
     <details><summary>
@@ -249,7 +253,7 @@ function rowHtml(r) {
       ${(r.related || []).filter(isOpen).length ? `<p class="small ids">Same cause: ${r.related.filter(isOpen).map((i) => `<button class="id" type="button" data-jump="${esc(i)}">${esc(i)}</button>`).join("")}</p>` : ""}
       <details class="trace"><summary>Full trace</summary>
         <p><b>Agent's reply:</b> ${esc(r.what_happened)}</p>
-        <p class="small">${esc(r.sheet)} · Customer said: ${esc(r.customer_said)} · Expected: ${esc(r.expected)} · Sonnet 5.5: ${esc(r.now_verdict)} · Sonnet 4.6: ${esc(r.prev_verdict)}</p>
+        <p class="small">${esc(r.sheet)} · Customer said: ${esc(r.customer_said)} · Expected: ${esc(r.expected)} · Latest: ${esc(r.now_verdict)} · Release run: ${esc(r.prev_verdict)}</p>
       </details>
       <input class="note" id="note-${r.test_id}" data-note="${r.test_id}" placeholder="Note (optional)" value="${esc(d.note || "")}" aria-label="Note for ${r.test_id}">
     </div></details>
@@ -293,7 +297,7 @@ function renderSimList() {
       <span class="top"><b class="mono">${s.id}</b><span class="verdict ${s.verdict}">${s.verdict.toUpperCase()}</span></span>
       <small>${esc(s.label)}</small>${s.verdict !== "pass" ? `<small>${esc(s.wrong)}</small>` : ""}${s.status ? `<small><span class="chip ${s.status === "fixed" ? "done" : "kept"}">${esc(SIM_STATUS[s.status] || s.status)}</span></small>` : ""}</button>`).join("");
 }
-const ROW_STATUS = { kept_fail: "kept as fail", dropped: "case dropped", todo: "in TODOs", accepted: "you accepted", applied: "fix applied, not re-run" };
+const ROW_STATUS = { new_latest: "new in latest run", passed_latest: "passed in latest run", new_release: "new in release run", passed_release: "passed in release run", kept_fail: "kept as fail", dropped: "case dropped", todo: "in TODOs", accepted: "you accepted", applied: "fix applied, not re-run" };
 const SIM_STATUS = { fixed: "Fix made", awaiting_wording: "Waiting on your wording approval", answered: "Your question answered", awaiting_rerun: "Fix made, waiting on a re-run" };
 function renderSim() {
   const s = S.sims.find((x) => x.id === S.simSel); if (!s) return;
@@ -323,15 +327,16 @@ function renderSim() {
 }
 
 function tally() {
-  const doneIds = new Set([...S.rows.filter((r) => r.status).map((r) => r.test_id), ...S.sims.filter((x) => x.status).map((x) => x.id)]);
+  const OPEN_STATUS = ["new_latest"];
+  const doneIds = new Set([...S.rows.filter((r) => r.status && !OPEN_STATUS.includes(r.status)).map((r) => r.test_id), ...S.sims.filter((x) => x.status).map((x) => x.id)]);
   const on = Object.entries(S.decisions).filter(([id, d]) => d.on && !doneIds.has(id)).length;
   const notes = Object.entries(S.decisions).filter(([id, d]) => d.note && !doneIds.has(id)).length;
   document.getElementById("tally").textContent = on || notes ? `${on} ticked · ${notes} with notes` : "Nothing ticked yet.";
 }
 function decisionsText() {
-  const all = [...S.rows.filter((r) => !r.status).map((r) => ({ id: r.test_id, kind: groupOf(r).title, fix: r.suggested_fix })),
+  const all = [...S.rows.filter((r) => !r.status || r.status === "new_latest").map((r) => ({ id: r.test_id, kind: groupOf(r).title, fix: r.suggested_fix })),
                ...S.sims.filter((s) => !s.status).map((s) => ({ id: s.id, kind: "Simulated conversations", fix: s.suggested_fix }))];
-  const lines = ["My decisions on the Sonnet 5.5 review:"];
+  const lines = ["My decisions on the eval review (latest run, 1 Dec):"];
   const byKind = {};
   all.forEach((x) => { const d = S.decisions[x.id]; if (d && (d.on || d.note)) (byKind[x.kind] = byKind[x.kind] || []).push([x, d]); });
   Object.entries(byKind).forEach(([kind, items]) => {

@@ -95,8 +95,13 @@ def _return_eligibility_core(order: dict, products: list, reason=None, now=None)
     Gate sequence for initiate_return: eligibility → reason → confirmation (reason does not affect
     eligibility here — defective claims escalate rather than routing through the return flow,
     because defective items require human judgment on replacement vs. refund).
-    Shape: {"eligible": bool, "reason": str|None, "available_action": str|None,
+    Shape: {"eligible": bool|None, "reason": str|None, "available_action": str|None,
             "check_kb": bool (defective only), "requires_escalation": bool (defective only)}
+    eligible is None when a specialist decides (defective inside the return or
+    warranty window, duplicate_item): False would read as "not entitled" to the
+    LLM steps, and the guard/judges flagged the KB remedy as unsupported
+    (AE-035, AE-059). None stays falsy, so every `if check["eligible"]` path is
+    unchanged.
     """
     if now is None:
         now = datetime.now(timezone.utc)
@@ -111,7 +116,7 @@ def _return_eligibility_core(order: dict, products: list, reason=None, now=None)
     # the extra item, so a standard return is the wrong framing. Human judgment is needed to
     # determine whether to request a return shipment or void the fulfillment error.
     if reason and reason.lower() == "duplicate_item":
-        return {"eligible": False, **_escalation_rejection("duplicate_item")}
+        return {"eligible": None, **_escalation_rejection("duplicate_item")}
 
     # Defective/damaged claims require human review — a customer returning a broken item
     # expects a refund or replacement, not just a label. Human judgment is needed.
@@ -157,7 +162,7 @@ def _return_eligibility_core(order: dict, products: list, reason=None, now=None)
                 **window_facts,
             }
         return {
-            "eligible": False,
+            "eligible": None,
             **_escalation_rejection(
                 "defective",
                 in_return_window=in_return_window,
@@ -248,7 +253,8 @@ def _escalation_rejection(
     """
     Base escalation rejection shape — no success/eligible keys (caller adds those).
     Used both as a direct tool return (cancel_order wraps with success:False) and
-    as a helper return value for eligibility sync functions (which add eligible:False).
+    as a helper return value for eligibility sync functions (which add eligible:None —
+    a specialist decides).
     """
     result: dict = {
         "reason": reason,

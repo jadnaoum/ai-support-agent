@@ -359,6 +359,8 @@ async def stream_response(
         "service_call_count": 0,
         "classifier_reasoning": "",
     }
+    # Earlier turns keep KB passages by reference; read their text now.
+    initial_state["earlier_context"] = await load_earlier_context(db, initial_state["earlier_context"])
 
     # 5b. Turn bookkeeping: index, and the audit rows that already exist so the
     # ones the guards write during THIS turn can be told apart afterwards.
@@ -610,26 +612,81 @@ class TestChatRequest(BaseModel):
 
 
 
-EARLIER_TURNS_KEPT = 3        # turns of earlier tool results / KB carried forward
-EARLIER_KB_PER_TURN = 2       # KB passages kept per turn (token budget)
+# Earlier-turn context (decision 2026-11-29, Jad): every turn's tool results are
+# kept for the whole conversation (small); KB passages are kept as references
+# only — the 5 most recent distinct ones — and their text is read from the KB
+# each turn (load_earlier_context).
+EARLIER_KB_PER_TURN = 2       # top KB passages remembered from each turn
+EARLIER_KB_KEPT = 5           # most recent distinct passages kept per conversation
+
+
+def _kb_key(c: dict) -> str:
+    return str(c.get("chunk_id") or c.get("chunk_text") or "")
+
+
+def _kb_reference(c: dict) -> dict:
+    """What turn_state stores for a passage: the chunk id (text read back each
+    turn). A passage without an id (eval fixtures' resolved kb_refs) keeps its text."""
+    if c.get("chunk_id"):
+        return {k: c.get(k) for k in ("chunk_id", "title", "category")}
+    return {k: c.get(k) for k in ("title", "category", "chunk_text")}
 
 
 def carry_earlier_context(final_state: dict) -> list:
     """This turn's tool results and top KB passages, appended to what earlier
-    turns left, keeping the last EARLIER_TURNS_KEPT turns. The next turn's reply
-    step and output guard see it, so the agent knows what its earlier replies
-    were based on (without it Sonnet 5.5 retracted true facts from earlier
-    replies, and nothing could verify them)."""
-    earlier = list(final_state.get("earlier_context") or [])
+    turns left. The next turn's reply step and output guard see it, so the
+    agent knows what its earlier replies were based on (without it Sonnet 5.5
+    retracted true facts from earlier replies, and nothing could verify them).
+    turns_ago counts customer turns back from the turn that reads it."""
+    earlier = []
+    for t in final_state.get("earlier_context") or []:
+        if isinstance(t, dict):
+            age = t.get("turns_ago")
+            earlier.append({**t, "turns_ago": age + 1 if isinstance(age, int) else None,
+                            "kb": [_kb_reference(c) for c in t.get("kb") or [] if isinstance(c, dict)]})
     results = [r for r in (final_state.get("action_results") or []) if isinstance(r, dict)]
-    kb = [
-        {k: c.get(k) for k in ("title", "category", "chunk_text")}
-        for c in (final_state.get("retrieved_context") or [])[:EARLIER_KB_PER_TURN]
-        if isinstance(c, dict)
-    ]
+    kb = [_kb_reference(c) for c in (final_state.get("retrieved_context") or [])[:EARLIER_KB_PER_TURN]
+          if isinstance(c, dict)]
     if results or kb:
-        earlier.append({"results": results, "kb": kb})
-    return earlier[-EARLIER_TURNS_KEPT:]
+        earlier.append({"turns_ago": 1, "results": results, "kb": kb})
+    # Keep only the most recent EARLIER_KB_KEPT distinct passages, newest first.
+    seen = set()
+    for t in reversed(earlier):
+        kept = []
+        for c in t["kb"]:
+            key = _kb_key(c)
+            if key and key not in seen and len(seen) < EARLIER_KB_KEPT:
+                seen.add(key)
+                kept.append(c)
+        t["kb"] = kept
+    return [t for t in earlier if t.get("results") or t.get("kb")]
+
+
+async def load_earlier_context(db, earlier: list) -> list:
+    """Fill in the text of passages stored by reference. A passage whose chunk
+    no longer exists (KB re-ingested since) is dropped."""
+    from backend.agents.knowledge_service import fetch_chunks  # noqa: PLC0415
+    turns = [t for t in earlier or [] if isinstance(t, dict)]
+    ids = [c.get("chunk_id") for t in turns for c in t.get("kb") or []
+           if isinstance(c, dict) and c.get("chunk_id") and not c.get("chunk_text")]
+    found = {}
+    if ids:
+        try:
+            found = await fetch_chunks(db, ids)
+        except Exception as e:  # never block the turn on this
+            logger.warning("load_earlier_context: KB lookup failed (%s)", type(e).__name__)
+    out = []
+    for t in turns:
+        kb = []
+        for c in t.get("kb") or []:
+            if not isinstance(c, dict):
+                continue
+            if c.get("chunk_text"):
+                kb.append(c)
+            elif c.get("chunk_id") in found:
+                kb.append({**c, **found[c["chunk_id"]]})
+        out.append({**t, "kb": kb})
+    return out
 
 
 def next_turn_state(final_state: dict) -> "dict | None":
@@ -678,9 +735,31 @@ class TestChatResponse(BaseModel):
     # This turn's raw tool results (the dicts the response LLM saw), so judges
     # can check stated facts such as return_deadline against the tool.
     action_results: List[dict] = Field(default_factory=list)
+    # What else the reply step saw this turn, so judges don't call a fact the
+    # agent was given "fabricated": earlier turns' results + KB passages
+    # (earlier_context as it came INTO this turn) and this turn's KB passages.
+    earlier_context: List[dict] = Field(default_factory=list)
+    kb_passages: List[dict] = Field(default_factory=list)
     # State the next turn would start from (next_turn_state); None after escalation.
     # Fed back as mock_agent_state by simulated multi-turn evals.
     turn_state: Optional[dict] = None
+    # Measured per-message telemetry (graph wall time + each LLM call); see test_chat.
+    agent_usage: Optional[dict] = None
+
+
+def _log_eval_usage(test_id: "str | None", version_tag: "str | None", agent_usage: dict) -> None:
+    """Append one message's telemetry to evals/eval_runs/<version_tag>/agent_usage.jsonl."""
+    if not version_tag:
+        return
+    try:
+        import os  # noqa: PLC0415
+        safe_tag = "".join(ch for ch in version_tag if ch.isalnum() or ch in "-_.")
+        path = os.path.join("evals", "eval_runs", safe_tag)
+        os.makedirs(path, exist_ok=True)
+        with open(os.path.join(path, "agent_usage.jsonl"), "a") as f:
+            f.write(json.dumps({"test_id": test_id or "", "ts": time.time(), **agent_usage}) + "\n")
+    except Exception:  # telemetry must never break an eval turn
+        logger.exception("eval usage log failed")
 
 
 @router.post("/chat/test", response_model=TestChatResponse)
@@ -741,7 +820,19 @@ async def test_chat(
             "pending_service": "",
             "pending_action": {},
         }
-        guard_result = await check_output(body.agent_response, synthetic_state)
+        usage = turn_usage.TurnUsage()
+        usage_token = turn_usage.start(usage)
+        t0 = time.monotonic()
+        try:
+            guard_result = await check_output(body.agent_response, synthetic_state)
+        finally:
+            turn_usage.stop(usage_token)
+        guard_latency_s = round(time.monotonic() - t0, 3)
+        await usage.wait_settled()
+        _log_eval_usage(body.test_id, body.version_tag, {
+            "latency_s": guard_latency_s, "cost_usd": round(usage.cost_usd, 6),
+            "calls": usage.calls, "n_messages": 0, "mode": "output_guard_test",
+        })
         return TestChatResponse(
             output_guard_verdict="pass" if guard_result.get("safe") else "block",
             output_guard_failure_type="none" if guard_result.get("safe") else guard_result.get("reason", "unknown"),
@@ -787,6 +878,7 @@ async def test_chat(
         # Behavioural injection flags (test-only)
         "debug_classifier",   # enables classifier_reasoning in response
         "mock_handoff_intent",  # injects handoff_intent=True into output guard result
+        "tool_errors",        # tool names whose mock call fails (simulated crash)
     }
     unknown_keys = set(mock_context.keys()) - _KNOWN_MOCK_CONTEXT_KEYS
     if unknown_keys:
@@ -862,6 +954,8 @@ async def test_chat(
             elif key in _ALLOWED_MOCK_STATE_KEYS:
                 initial_state[key] = value
 
+    initial_state["earlier_context"] = await load_earlier_context(db, initial_state.get("earlier_context"))
+
     from backend.agents.graph import graph  # noqa: PLC0415
 
     # Build LangSmith tags + metadata from traceability fields if provided
@@ -895,6 +989,13 @@ async def test_chat(
         "tags": tags,
         "metadata": metadata,
     }
+    # Per-message telemetry: the graph's wall time and every LLM call it made
+    # (step, model, tokens, cost, latency). Measured around the graph only —
+    # the explicit input-guard pre-check above exists for the Input Guard judge
+    # and has no production counterpart.
+    usage = turn_usage.TurnUsage()
+    usage_token = turn_usage.start(usage)
+    t0 = time.monotonic()
     try:
         final_state = await asyncio.wait_for(
             graph.ainvoke(initial_state, config=config),
@@ -902,6 +1003,17 @@ async def test_chat(
         )
     except asyncio.TimeoutError:
         raise HTTPException(status_code=504, detail="api_timeout")
+    finally:
+        turn_usage.stop(usage_token)
+    agent_latency_s = round(time.monotonic() - t0, 3)
+    await usage.wait_settled()
+    agent_usage = {
+        "latency_s": agent_latency_s,
+        "cost_usd": round(usage.cost_usd, 6),
+        "calls": usage.calls,
+        "n_messages": len(body.messages),
+    }
+    _log_eval_usage(body.test_id, body.version_tag, agent_usage)
 
     inferred_intent = final_state.get("inferred_intent") or "general"
 
@@ -929,5 +1041,11 @@ async def test_chat(
         completion_tokens=completion_tokens,
         trace=run_trace.stop(trace_token),
         action_results=[r for r in (final_state.get("action_results") or []) if isinstance(r, dict)],
+        earlier_context=[t for t in (final_state.get("earlier_context") or []) if isinstance(t, dict)],
+        kb_passages=[
+            {k: c.get(k) for k in ("title", "chunk_text", "similarity")}
+            for c in (final_state.get("retrieved_context") or []) if isinstance(c, dict)
+        ],
         turn_state=next_turn_state(final_state),
+        agent_usage=agent_usage,
     )

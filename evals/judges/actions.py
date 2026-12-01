@@ -15,4 +15,11 @@ def actions_with_results(agent_response: dict) -> str:
     elif results:
         # Can't pair them one-to-one: still show what the tools returned.
         actions.append({"tool_results": results})
+    # Earlier turns' tool results (what the agent's earlier replies were based
+    # on). The agent may restate them ("your $64.99 refund was issued"), and
+    # without them the judge called that fabricated (AE-013, 2026-11-29).
+    earlier = [r for t in agent_response.get("earlier_context") or [] if isinstance(t, dict)
+               for r in t.get("results") or [] if isinstance(r, dict)]
+    if earlier:
+        actions.append({"results_from_earlier_turns": earlier})
     return json.dumps(actions)

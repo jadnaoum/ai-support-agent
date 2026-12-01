@@ -46,11 +46,12 @@ _UUID_RE = re.compile(
 
 def _build_guard_context(response: str, state: AgentState) -> str:
     """Assemble the filled OUTPUT_GUARD_PROMPT string from state."""
-    # Recent conversation, both sides (last 6 messages). The agent's own earlier
-    # replies are included so a draft that repeats or corrects one of them can
-    # be checked against what was actually said.
+    # The whole conversation, both sides. The agent's own earlier replies are
+    # included so a draft that repeats or corrects one of them can be checked
+    # against what was actually said. Not trimmed: with a 6-message window the
+    # guard blocked true facts from early in longer chats (CR-014, 2026-12-01).
     role_label = {"customer": "Customer", "agent": "Agent"}
-    recent = [m for m in (state.get("messages") or []) if m.get("role") in role_label][-6:]
+    recent = [m for m in (state.get("messages") or []) if m.get("role") in role_label]
     conversation = "\n".join(
         f"- {role_label[m['role']]}: {m['content']}" for m in recent
     ) or "(none)"

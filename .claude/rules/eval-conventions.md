@@ -27,6 +27,13 @@ Mock eligibility runs the SAME shared helpers as production (`_check_*_eligibili
 - `return_window_days` on an item: explicit override; otherwise derived from `category` (electronics 14, else 30).
 - **Legacy fixtures only:** an order with no `items` at all (or the old `"item": "<name>"` string form) gets one synthetic generic item — 30-day window, 12-month warranty — reproducing the old mock defaults. Never rely on this for new cases; always specify `items` with `category`.
 
+## Every agent case has an account (2026-12-01)
+
+Every case on a full-agent sheet must set `mock_account_state`; the runner refuses to start otherwise. Without one, the test endpoint ran the real tools for the placeholder customer `"test-customer"` and every lookup failed with "No valid customer account context" — a tool error the case never meant to test (CQ-002).
+
+- Customer with no orders: `{"customer_id": "C-001", "orders": []}`.
+- A tool failing on purpose: `"tool_errors": ["track_order"]` — the mock returns the same `unhandled_error` result a real crash produces (GF-001, ES-006).
+
 ## Aspiration tiers (`aspiration` column)
 
 Every test sheet has an `aspiration` column (last column, after the run columns):
@@ -64,4 +71,4 @@ Hand-written earlier agent turns in a fixture state facts (dates, refunds, "I've
 - `$EVAL_DATE` placeholders and `kb_ref` entries resolve inside it like everywhere else.
 - A legacy `mock_agent_state.action_results` list is passed through as one earlier turn (it used to be silently dropped).
 - Earlier turns must be TRUE given the account and KB, and must not promise things the agent can't do ("I'll keep monitoring it", "I'll flag it"). Otherwise the honest behaviour is to correct them, and the case tests the fixture, not the agent (CR-007/008/009, KB-012, ES-004 were rewritten 2026-11-27 for this).
-- Every agent sheet has a `mock_agent_state` column (PII got one 2026-11-27); the runner reads it by header name.
+- Every agent sheet has a `mock_agent_state` column (PII got one 2026-11-27, Conversation Quality 2026-12-01); the runner reads it by header name.

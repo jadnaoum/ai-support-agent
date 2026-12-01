@@ -14,7 +14,7 @@ Same who-sees-what split for two more context blocks:
 
 - **Earlier-turn context** (`state["earlier_context"]`, saved in `turn_state` by `carry_earlier_context` in `chat.py`): the last 3 turns' tool results + top 2 KB passages per turn. **Reply step + output guard only** (`with_earlier=True`; the guard gets them in `results_from_earlier_turns` / `kb_content`). Without it Sonnet 5.5 retracted true facts from its own earlier replies ("disregard the 1 year I mentioned"). Never give it to the classifier or loop-decision step: stale results there would skip a fresh lookup.
 - **Today's date** (`today_line()` in `order_context.py`, UTC — the tools' clock): reply step + output guard (top of `<customer_orders>`). Lets "delivered yesterday" be checked; without it 5.5 "corrected" true relative dates.
-- **The output guard sees both sides of the conversation** (last 6 messages, role-labelled), so a draft that repeats or corrects an earlier reply can be verified.
+- **The output guard sees both sides of the conversation** (the whole conversation, role-labelled; it was the last 6 messages until 2026-12-01, which blocked true facts from early in longer chats), so a draft that repeats or corrects an earlier reply can be verified.
 
 ## Accepted risk: business logic derived from order/product data (decision 2026-11-24, Jad)
 

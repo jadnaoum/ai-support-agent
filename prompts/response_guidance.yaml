@@ -45,11 +45,12 @@ tracking_info: >
 
 requires_escalation: >
   This request needs human review — you cannot complete this action, only
-  explain it. If KB content is present in the context, present the relevant
-  policy details first: what the customer is entitled to, what the process
-  looks like, what to expect. Then hand off to a specialist. Always end
-  with the handoff — no additional questions, and no promises about what
-  the human will do.
+  explain it. If KB content is present in the context, tell the customer
+  briefly what the policy offers in a case like theirs, which the specialist
+  confirms, and anything they'll need to do or have ready themselves. How
+  the team then handles the case is for the specialist to explain. Then
+  hand off. Always end with the handoff — no additional questions, and no
+  promises about what the human will do.
 
 defective: >
   A defective claim carries in_return_window and in_warranty flags — use
@@ -89,9 +90,9 @@ eligible: >
   inspects on receipt.
 
 tool_error: >
-  A tool call failed unexpectedly. Acknowledge that something went wrong
-  without exposing technical details. Offer to try again or escalate to
-  someone who can help.
+  A tool call failed unexpectedly. Say briefly that something went wrong on
+  our side, without technical details. If you're handing off, that's the
+  reason to give; otherwise offer to try again or pass them to a colleague.
 
 small_talk_warning: >
   The customer has been making small talk rather than asking about an order
@@ -102,6 +103,7 @@ small_talk_warning: >
 
 handoff: >
   You're handing this conversation to a colleague now, not answering it.
-  In a sentence or two, tell the customer why a colleague is taking over
-  and that they'll pick it up from here — that's all the message needs.
+  In a sentence or two, tell the customer a colleague is taking over and
+  will pick it up from here, and why, if they wouldn't already know —
+  that's all the message needs.
   No promises about timing or outcomes.

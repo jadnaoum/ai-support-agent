@@ -91,13 +91,24 @@ async def test_blocked_handoff_draft_falls_back_to_fixed_sentence():
     assert result["response"] == _HANDOFF_MESSAGE
 
 
-@pytest.mark.parametrize("reason", ["abusive_input", "provocative_input", "output_guard_block", "unhandled_error"])
+@pytest.mark.parametrize("reason", ["abusive_input", "provocative_input", "output_guard_block"])
 async def test_off_the_rails_and_error_handoffs_use_the_fixed_sentence(reason):
     with patch(f"{MOD}._generate_response", new_callable=AsyncMock) as gen, \
          patch(f"{MOD}.litellm.acompletion", new_callable=AsyncMock, return_value=_completion("Internal briefing.")):
         result = await _do_escalate(reason, _state(), {})
     gen.assert_not_awaited()
     assert result["response"] == _HANDOFF_MESSAGE
+
+
+async def test_tool_crash_handoff_is_written_by_the_reply_step():
+    """unhandled_error: the reply step says something went wrong (GF-001)."""
+    with patch(f"{MOD}._generate_response", new_callable=AsyncMock,
+               return_value="Something went wrong on our side, so I'm passing you to a colleague.") as gen, \
+         patch(f"{MOD}.check_output", new_callable=AsyncMock, return_value={"safe": True}), \
+         patch(f"{MOD}.litellm.acompletion", new_callable=AsyncMock, return_value=_completion("Internal briefing.")):
+        result = await _do_escalate("unhandled_error", _state(), {})
+    gen.assert_awaited_once()
+    assert result["response"].startswith("Something went wrong on our side")
 
 
 def test_handoff_snippet_and_reason_reach_the_reply_context():
@@ -146,7 +157,11 @@ async def test_tool_flag_wins_over_guard_handoff_detection():
 
 
 async def test_guard_handoff_still_escalates_without_tool_flag():
-    with patch(f"{MOD}._generate_response", new_callable=AsyncMock,
+    # The routing step is stubbed: this test used to call the real routing LLM
+    # and only passed while it invented a tool name (fixed 2026-11-29).
+    with patch(f"{MOD}._classify_next_step", new_callable=AsyncMock,
+               return_value={"next": "respond"}), \
+         patch(f"{MOD}._generate_response", new_callable=AsyncMock,
                return_value="Let me connect you with a specialist."), \
          patch(f"{MOD}.check_output", new_callable=AsyncMock,
                return_value={"safe": True, "handoff_intent": True}), \

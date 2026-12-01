@@ -109,6 +109,18 @@ _RESULT_FACT_KEYS = ("reason", "eligible", "status", "return_window_days", "retu
                      "refund_amount", "amount", "requires_escalation")
 
 
+_REFUND_FACT_KEYS = ("order_id", "amount", "status", "reason", "created_at")
+# KB passages the agent had this turn: the top ones in full (policy details such
+# as a warranty process come from here — SC-005), the rest by title only.
+KB_FULL_PASSAGES = 3
+
+
+def kb_facts(resp: dict) -> list:
+    passages = [p for p in resp.get("kb_passages") or [] if isinstance(p, dict)]
+    return [{"title": p.get("title"), "text": p.get("chunk_text")} if i < KB_FULL_PASSAGES
+            else {"title": p.get("title")} for i, p in enumerate(passages)]
+
+
 def turn_summary(turn: int, resp: dict) -> str:
     """One line of structural facts for a turn, from the endpoint response."""
     tools = [f"{a.get('action')}({json.dumps(a.get('params') or {})}) -> {a.get('result_detail')}"
@@ -122,9 +134,18 @@ def turn_summary(turn: int, resp: dict) -> str:
              f"tools={tools or 'none'}", f"kb_searched={kb}"]
     facts = [{k: r[k] for k in _RESULT_FACT_KEYS if r.get(k) not in (None, "", [])}
              for r in resp.get("action_results") or [] if isinstance(r, dict)]
+    for r in resp.get("action_results") or []:
+        # Refund amounts and dates live in a nested list (SC-008: without them
+        # a correctly quoted "$79.99, processed November 2" read as invented).
+        if isinstance(r, dict) and r.get("refunds"):
+            facts.append({"refunds": [{k: x.get(k) for k in _REFUND_FACT_KEYS if x.get(k) is not None}
+                                      for x in r["refunds"] if isinstance(x, dict)]})
     facts = [f for f in facts if f]
     if facts:
         parts.append(f"tool_facts={json.dumps(facts)}")
+    passages = kb_facts(resp)
+    if passages:
+        parts.append(f"kb_passages={json.dumps(passages)}")
     if resp.get("input_guard_blocked"):
         parts.append(f"input_guard_blocked={resp.get('input_guard_reason')}")
     if blocks:

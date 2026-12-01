@@ -396,7 +396,7 @@ async def test_check_return_eligibility_defective_reason_escalates(db, customer,
         db, customer_id=customer.id, order_id=delivered_order.id, reason="defective"
     )
     assert result["success"] is True
-    assert result["eligible"] is False
+    assert result["eligible"] is None  # a specialist decides
     assert result["reason"] == "defective"
     assert result["requires_escalation"] is True
 
@@ -756,7 +756,7 @@ async def test_defective_in_return_window_no_warranty_escalates(db, customer, pr
         db, customer_id=customer.id, order_id=order.id, reason="defective"
     )
     assert result["success"] is True
-    assert result["eligible"] is False
+    assert result["eligible"] is None  # a specialist decides
     assert result["requires_escalation"] is True
     assert result["check_kb"] is True
     assert result["in_return_window"] is True
@@ -780,7 +780,7 @@ async def test_defective_outside_return_window_in_warranty_escalates(
         db, customer_id=customer.id, order_id=order.id, reason="defective"
     )
     assert result["success"] is True
-    assert result["eligible"] is False
+    assert result["eligible"] is None  # a specialist decides
     assert result["requires_escalation"] is True
     assert result["check_kb"] is True
     assert result["in_return_window"] is False
@@ -802,7 +802,7 @@ async def test_defective_in_both_windows_escalates(db, customer, defective_produ
         db, customer_id=customer.id, order_id=order.id, reason="defective"
     )
     assert result["success"] is True
-    assert result["eligible"] is False
+    assert result["eligible"] is None  # a specialist decides
     assert result["requires_escalation"] is True
     assert result["check_kb"] is True
     assert result["in_return_window"] is True

@@ -115,6 +115,7 @@ async def _semantic_search(db: AsyncSession, state: AgentState, query: str) -> d
 
     retrieved = [
         {
+            "chunk_id": str(row.id),
             "chunk_text": row.chunk_text,
             "title": row.title,
             "category": row.category,
@@ -223,6 +224,7 @@ async def _hybrid_search(db: AsyncSession, state: AgentState, query: str) -> dic
         kw_rank = keyword_ranks.get(chunk_id)
         similarity = round(1.0 - meta["cosine_distance"], 4) if meta["cosine_distance"] is not None else None
         retrieved.append({
+            "chunk_id": str(chunk_id),
             "chunk_text": meta["chunk_text"],
             "title": meta["title"],
             "category": meta["category"],
@@ -274,3 +276,19 @@ def _error_result(state: AgentState, query: str, e: Exception) -> dict:
             }
         ],
     }
+
+
+async def fetch_chunks(db, chunk_ids: list) -> dict:
+    """KB passages by chunk id → {id: {chunk_text, title, category}}. Earlier
+    turns keep only references to their passages (turn_state stays small);
+    the text is read here each turn. An id missing after a KB re-ingest is
+    simply absent — that passage is no longer current."""
+    ids = [str(i) for i in chunk_ids if i]
+    if not ids:
+        return {}
+    rows = (await db.execute(text("""
+        SELECT c.id, c.chunk_text, d.title, d.category
+        FROM kb_chunks c JOIN kb_documents d ON c.document_id = d.id
+        WHERE CAST(c.id AS text) = ANY(:ids)
+    """), {"ids": ids})).fetchall()
+    return {str(r.id): {"chunk_text": r.chunk_text, "title": r.title, "category": r.category} for r in rows}

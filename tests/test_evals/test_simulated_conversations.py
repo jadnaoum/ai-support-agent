@@ -160,3 +160,31 @@ def test_turn_summary_shows_tool_facts_like_deadlines():
                                 "action_results": [{"reason": "outside_return_window", "eligible": False,
                                                     "return_deadline": "2026-11-21", "noise": "x"}]})
     assert '"return_deadline": "2026-11-21"' in line and "noise" not in line
+
+
+def test_turn_summary_shows_refund_details_and_kb_passages():
+    """SC-005/SC-008 (release_s55_v1): the judge called KB-sourced warranty steps and a
+    correctly quoted refund amount/date fabricated because it saw neither."""
+    line = sim.turn_summary(1, {
+        "inferred_intent": "action_request", "actions_taken": [], "trace": [],
+        "action_results": [{"reason": "refund_list", "refunds": [
+            {"refund_id": "r1", "order_id": "o1", "amount": 79.99, "status": "processed",
+             "created_at": "2026-11-02T10:00:00"}]}],
+        "kb_passages": [{"title": f"T{i}", "chunk_text": f"text {i}"} for i in range(5)],
+    })
+    assert '"amount": 79.99' in line and "2026-11-02" in line and "refund_id" not in line
+    assert '"text": "text 2"' in line and '"text": "text 3"' not in line and '"title": "T4"' in line
+    assert "\n" not in line
+
+
+def test_judges_see_earlier_turn_results():
+    """AE-013: the agent restated a refund from the earlier turn's cancel result."""
+    import json
+    from evals.judges.actions import actions_with_results
+    out = json.loads(actions_with_results({
+        "actions_taken": [{"service": "knowledge_service", "action": "search_kb"}],
+        "action_results": [],
+        "earlier_context": [{"results": [{"success": True, "refund_amount": 64.99}], "kb": []}],
+    }))
+    assert {"results_from_earlier_turns": [{"success": True, "refund_amount": 64.99}]} in out
+    assert actions_with_results({"actions_taken": [], "earlier_context": []}) == "[]"

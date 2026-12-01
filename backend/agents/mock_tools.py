@@ -458,6 +458,12 @@ def mock_tool_call(tool_name: str, params: dict, mock: dict,
     """
     now = datetime.now(timezone.utc)
 
+    # Eval fixtures can make a tool fail on purpose ("tool_errors": ["track_order"])
+    # — same shape as action_service's result when a real tool raises.
+    if tool_name in (mock.get("tool_errors") or []):
+        return {"success": False, "error": "Action failed: simulated tool failure",
+                "unhandled_error": True}
+
     dispatch = {
         "track_order":               lambda: _mock_track_order(params, mock),
         "check_cancel_eligibility":  lambda: _mock_check_cancel_eligibility(params, mock),
