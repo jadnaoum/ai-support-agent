@@ -52,13 +52,14 @@ PROVOCATIVE_ESCALATE = 2  # the 1st provocative message gets a warning redirect
 
 # Handoffs whose message the reply step writes (response_guidance.yaml
 # "handoff" snippet). The rest — abusive/harmful/provocative input, repeated
-# blocks, a guard-blocked draft, errors — use the fixed sentence: nothing to
+# blocks, a guard-blocked draft, errors — use a fixed line per reason
+# (prompts/handoff_messages.yaml): nothing to
 # tailor, and no chance of engaging with the content (decided 2026-11-27).
 _REPLY_WRITTEN_HANDOFFS = frozenset({
     "customer_requested", "threat", "classifier_decided",
     "customer_frustrated", "unable_to_clarify", "excessive_small_talk",
     # A tool crashed: the reply step says something went wrong and hands off
-    # (tool_error snippet). The fixed sentence never told the customer why
+    # (tool_error snippet). The old fixed sentence never told the customer why
     # (GF-001, Jad 2026-12-01).
     "unhandled_error",
 })

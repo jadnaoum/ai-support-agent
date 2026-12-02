@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.models import Escalation, Conversation
+from prompts.loader import get_handoff_message
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +69,8 @@ ESCALATION_TRIGGER_REASONS: frozenset = frozenset({
                               #   (needs approval / human process / judgment call)
 })
 
-_HANDOFF_MESSAGE = "This one needs a human — let me connect you with someone who can help."
+# Fixed handoff lines live in prompts/handoff_messages.yaml (owner-authored),
+# one per group of reasons; this module only picks the line.
 
 
 def build_context_summary(
@@ -182,7 +184,7 @@ async def handle_escalation(reason: str, context: dict) -> str:
     Default escalation implementation.
 
     Logs to the escalations table, marks the conversation as escalated,
-    and returns the appropriate handoff message.
+    and returns the fixed handoff line for this reason.
     """
     await run_escalation_side_effects(reason, context)
-    return _HANDOFF_MESSAGE
+    return get_handoff_message(reason)

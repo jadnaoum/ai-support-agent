@@ -7,7 +7,8 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from backend.agents.conversation import _classify_intent, _do_escalate, conversation_agent_node
-from backend.agents.escalation import ESCALATION_TRIGGER_REASONS, _HANDOFF_MESSAGE
+from backend.agents.escalation import ESCALATION_TRIGGER_REASONS
+from prompts.loader import get_handoff_message
 
 MOD = "backend.agents.conversation"
 
@@ -88,7 +89,7 @@ async def test_blocked_handoff_draft_falls_back_to_fixed_sentence():
          patch(f"{MOD}.check_output", new_callable=AsyncMock, return_value={"safe": False, "reason": "unsupported_claim"}), \
          patch(f"{MOD}.litellm.acompletion", new_callable=AsyncMock, return_value=_completion("Internal briefing.")):
         result = await _do_escalate("customer_frustrated", _state(), {})
-    assert result["response"] == _HANDOFF_MESSAGE
+    assert result["response"] == get_handoff_message("default")
 
 
 @pytest.mark.parametrize("reason", ["abusive_input", "provocative_input", "output_guard_block"])
@@ -97,7 +98,7 @@ async def test_off_the_rails_and_error_handoffs_use_the_fixed_sentence(reason):
          patch(f"{MOD}.litellm.acompletion", new_callable=AsyncMock, return_value=_completion("Internal briefing.")):
         result = await _do_escalate(reason, _state(), {})
     gen.assert_not_awaited()
-    assert result["response"] == _HANDOFF_MESSAGE
+    assert result["response"] == get_handoff_message(reason)
 
 
 async def test_tool_crash_handoff_is_written_by_the_reply_step():
@@ -111,6 +112,18 @@ async def test_tool_crash_handoff_is_written_by_the_reply_step():
     assert result["response"].startswith("Something went wrong on our side")
 
 
+def test_fixed_handoff_lines_are_picked_by_reason():
+    flagged = get_handoff_message("abusive_input")
+    assert flagged == get_handoff_message("provocative_input") == get_handoff_message("repeated_blocks")
+    assert get_handoff_message("harmful_input").startswith("That's not something I can help with")
+    assert get_handoff_message("guard_error").startswith("Something went wrong on our side")
+    assert get_handoff_message("unhandled_error") == get_handoff_message("guard_error")
+    # Default: output_guard_block and blocked reply-written handoffs say nothing went wrong.
+    assert get_handoff_message("output_guard_block") == get_handoff_message("customer_requested") \
+        == "I'm handing this over to a colleague, who will pick it up from here."
+    assert "needs a human" not in flagged
+
+
 def test_handoff_snippet_and_reason_reach_the_reply_context():
     from backend.agents.conversation import _build_context_section
     ctx = _build_context_section({"customer_context": {}}, handoff_reason="customer_frustrated")
@@ -122,7 +135,7 @@ async def test_escalation_falls_back_to_fixed_message_on_error():
     with patch(f"{MOD}.litellm.acompletion", new_callable=AsyncMock,
                side_effect=RuntimeError("api down")):
         result = await _do_escalate("repeated_blocks", _state(), {})
-    assert result["response"] == _HANDOFF_MESSAGE
+    assert result["response"] == get_handoff_message("repeated_blocks")
     assert result["requires_escalation"] is True
 
 

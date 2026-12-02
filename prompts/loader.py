@@ -54,3 +54,22 @@ def get_response_guidance() -> dict:
         with open(_PROMPTS_DIR / "response_guidance.yaml", encoding="utf-8") as fh:
             _guidance_cache.update(yaml.safe_load(fh) or {})
     return _guidance_cache
+
+
+_handoff_cache: dict = {}
+
+
+def get_handoff_message(reason: str) -> str:
+    """The fixed handoff line for an escalation reason (handoff_messages.yaml).
+
+    Each entry lists its reasons; "default" covers the rest. Owner-authored
+    text: code only selects it.
+    """
+    if not _handoff_cache:
+        with open(_PROMPTS_DIR / "handoff_messages.yaml", encoding="utf-8") as fh:
+            data = yaml.safe_load(fh) or {}
+        _handoff_cache["default"] = data["default"]["message"].strip()
+        for entry in data.values():
+            for r in entry.get("reasons") or []:
+                _handoff_cache[r] = entry["message"].strip()
+    return _handoff_cache.get(reason, _handoff_cache["default"])

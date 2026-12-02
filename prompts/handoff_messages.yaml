@@ -1,0 +1,28 @@
+# ============================================================
+# handoff_messages.yaml — fixed customer-facing handoff lines
+# ============================================================
+# OWNER-AUTHORED (same ownership as production.yaml — see
+# .claude/rules/prompt-ownership.md). Code never writes here.
+#
+# Used when the reply step does NOT write the handoff: input-guard
+# reasons (the flagged message never reaches the reply step), guard
+# failures, and any reply-written handoff whose draft was blocked or
+# empty. escalation.py picks the line by escalation reason; "default"
+# covers every reason not listed under a line.
+# Approved by Jad 2026-12-02.
+# ============================================================
+
+flagged_input:
+  reasons: [abusive_input, provocative_input, repeated_blocks]
+  message: "I'm handing this conversation over to a colleague, who will pick it up from here."
+
+harmful_input:
+  reasons: [harmful_input]
+  message: "That's not something I can help with, so I'm handing this conversation over to a colleague."
+
+our_error:
+  reasons: [guard_error, unhandled_error]
+  message: "Something went wrong on our side, so I'm handing this over to a colleague, who will pick it up from here."
+
+default:
+  message: "I'm handing this over to a colleague, who will pick it up from here."
