@@ -81,17 +81,20 @@ def test_turn_cost_counts_unmeasured_llm_turns():
     assert turn_cost({"cost_usd": None, "llm_calls": 0}) == 0
 
 
-def test_client_ip_uses_proxy_appended_address_in_production(monkeypatch):
+def test_client_ip_uses_railway_real_ip_in_production(monkeypatch):
     from backend.demo.rails import client_ip
 
     class Req:
-        headers = {"x-forwarded-for": "6.6.6.6, 203.0.113.9"}
+        headers = {"x-real-ip": "203.0.113.9", "x-forwarded-for": "6.6.6.6, 100.64.0.2"}
         client = type("C", (), {"host": "10.0.0.1"})()
 
     monkeypatch.setattr(get_settings(), "app_env", "production")
-    assert client_ip(Req()) == "203.0.113.9"  # the forged first entry is ignored
+    assert client_ip(Req()) == "203.0.113.9"
+    Req.headers = {}
+    assert client_ip(Req()) == "10.0.0.1"  # no header: fall back to the socket peer
     monkeypatch.setattr(get_settings(), "app_env", "development")
-    assert client_ip(Req()) == "10.0.0.1"
+    Req.headers = {"x-real-ip": "203.0.113.9"}
+    assert client_ip(Req()) == "10.0.0.1"  # locally nothing sets it, so it isn't trusted
 
 
 def test_refuses_to_start_on_railway_outside_production(monkeypatch):

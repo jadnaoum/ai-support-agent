@@ -61,14 +61,14 @@ class TurnGate:
 def client_ip(request) -> Optional[str]:
     """The visitor's address. In production the app only receives traffic
     through Railway's proxy, so `request.client` is the proxy; the visitor is
-    the address the proxy appended LAST to X-Forwarded-For. (Earlier entries
-    come from the visitor and can be forged, so they are ignored.)"""
+    in X-Real-IP, which Railway's edge sets (and overwrites if the visitor
+    sends one). X-Forwarded-For is not used: on Railway its last entry is an
+    internal proxy address shared by every visitor (checked 2026-12-02)."""
     from backend.config import get_settings  # noqa: PLC0415
     if get_settings().is_production:
-        forwarded = request.headers.get("x-forwarded-for", "")
-        last = forwarded.split(",")[-1].strip()
-        if last:
-            return last
+        real = request.headers.get("x-real-ip", "").strip()
+        if real:
+            return real
     return request.client.host if request.client else None
 
 

@@ -27,7 +27,7 @@ Built on `launch-tester-logins` (not committed or deployed yet). Logins, caps an
 **Phase 2: security**
 - Done: in production `/docs`, `/redoc` and `/openapi.json` are off, and CORS is off (the frontend is served by the app itself).
 - Done: the app refuses to start on Railway unless `APP_ENV=production`, and refuses to start with logins on and no `SESSION_SECRET` of at least 32 characters.
-- Done differently: the visitor's IP comes from the last `X-Forwarded-For` entry (the one Railway's proxy adds) in `client_ip()` in `backend/demo/rails.py`, not from uvicorn's `--proxy-headers`. Uvicorn's option would trust the first entry, which the visitor can fake.
+- Done differently: the visitor's IP comes from Railway's `X-Real-IP` header in `client_ip()` in `backend/demo/rails.py`, not from uvicorn's `--proxy-headers`. Checked on the live site 2026-12-02: the last `X-Forwarded-For` entry is an internal Railway proxy address shared by every visitor, and a visitor-sent `X-Real-IP` is overwritten by Railway's edge.
 - Done differently: the secret scan used a key-pattern search over every file and the whole git history (no keys found) instead of gitleaks. A test (`test_frontend_reads_no_build_time_env`) fails the suite if the frontend ever reads `import.meta.env`.
 
 **Phase 3: tester logins**
