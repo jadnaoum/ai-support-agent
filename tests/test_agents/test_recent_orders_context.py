@@ -25,8 +25,8 @@ def test_renders_one_line_per_order_newest_first():
     block = format_recent_orders({"recent_orders": [LAMP, BOOTS]})
     assert block.splitlines() == [
         "Recent orders (newest first):",
-        f"- {LAMP['order_id']} | shipped | placed 2026-11-02 | $49.99 | Desk lamp (x1)",
-        f"- {BOOTS['order_id']} | delivered | placed 2026-10-18 | $89.00 | Leather boots (x1), Wool socks (x2)",
+        f"- {LAMP['order_id']} | shipped | placed 2026-11-02 | $49.99 | Desk lamp",
+        f"- {BOOTS['order_id']} | delivered | placed 2026-10-18 | $89.00 | Leather boots, 2 × Wool socks",
     ]
 
 
@@ -39,7 +39,7 @@ def test_empty_list_says_none_but_missing_list_is_omitted():
 def test_context_section_shows_orders_under_customer_name():
     section = _build_context_section({"customer_context": {"name": "Triss", "recent_orders": [LAMP]}})
     assert section.index("Customer: Triss") < section.index("Recent orders (newest first):")
-    assert "Desk lamp (x1)" in section
+    assert "Desk lamp" in section
 
 
 async def test_output_guard_receives_same_order_block():
@@ -91,7 +91,7 @@ async def test_classifier_sees_order_block_after_account_holder():
     assert blocks[2]["text"].strip() == format_recent_orders(state["customer_context"], identity_only=True)
     # identity only: no status / total the classifier could match eligibility on
     assert "shipped" not in blocks[2]["text"] and "$" not in blocks[2]["text"]
-    assert "Desk lamp (x1)" in blocks[2]["text"]
+    assert "Desk lamp" in blocks[2]["text"]
 
 
 def test_candidate_orders_end_the_turn():
@@ -109,7 +109,7 @@ def test_candidate_orders_end_the_turn():
 def test_identity_only_rendering():
     assert format_recent_orders({"recent_orders": [LAMP]}, identity_only=True).splitlines() == [
         "Recent orders (newest first):",
-        f"- {LAMP['order_id']} | placed 2026-11-02 | Desk lamp (x1)",
+        f"- {LAMP['order_id']} | placed 2026-11-02 | Desk lamp",
     ]
 
 

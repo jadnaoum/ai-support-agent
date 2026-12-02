@@ -150,6 +150,10 @@ Look again at what each tool returns and how the whole system works with tools. 
 - **How results reach the LLM:** the snippets `_result_guidance_notes` picks from `response_guidance.yaml`, what the reply step, output guard and judges each see, and what carries forward to later turns.
 - **How the flow is driven:** classifier → routing decision → tool, the confirmation gate, `candidate_orders`, and the flags that end a turn or escalate.
 
+**Example: a missing next step (online UI test, 2026-12-02).** The customer asked to cancel an order that had already shipped. The agent said "it has already shipped, so it can't be canceled" twice, with no next step, even after "you have to cancel!". The cancel check returns `{"eligible": False, "reason": "already_shipped", "available_action": None}`, so the result names no alternative. The reply prompt's "clear no" rule then forbids offering one unless the tool results or KB name it, and no KB search ran on those turns. The KB does name it (`returns_and_refunds.md`: once an order has shipped, return the item after delivery). Options:
+- (A, preferred) the result itself carries the alternative, e.g. `available_action: "return_after_delivery"`, plus a `response_guidance.yaml` snippet.
+- (B) the routing step searches the KB after a failed cancel.
+
 Related: #15 (native tool calling would change how tools are described and called), #48 (cancel → refund timeline), #49 (speed). Changes to how results are interpreted are prompt-adjacent: Jad approves the direction.
 
 ### 45. Escalation reasons: nobody records WHY the agent handed off on its own — OPEN, review the architecture later (Jad, 2026-11-29)

@@ -15,12 +15,17 @@ def today_line(now: "datetime | None" = None) -> str:
     return f"Today's date: {now:%Y-%m-%d} ({now:%A})"
 
 
+def _item_text(item: dict) -> str:
+    """Quantity only when it's more than 1: a "(x1)" suffix got copied into
+    replies as "Levi's 511 Slim Jeans (1)" (UI test 2026-12-02)."""
+    name = item.get("product", "item")
+    qty = item.get("quantity") or 1
+    return f"{qty} × {name}" if qty > 1 else name
+
+
 def _order_line(order: dict, identity_only: bool) -> str:
     placed = (order.get("placed_at") or "")[:10] or "unknown date"
-    items = ", ".join(
-        f"{i.get('product', 'item')} (x{i.get('quantity', 1)})"
-        for i in order.get("items") or []
-    ) or "no items listed"
+    items = ", ".join(_item_text(i) for i in order.get("items") or []) or "no items listed"
     if identity_only:
         return f"- {order.get('order_id', '')} | placed {placed} | {items}"
     total = order.get("total")
