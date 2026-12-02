@@ -11,9 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import get_settings
 from backend.db.session import get_db
-from backend.db.models import Product, Conversation, Message, Turn
+from backend.db.models import Product, Conversation, Message, Turn, Tester
+from backend.auth.deps import current_tester, check_owner
+from backend.limits import log_event
 from backend.demo.checks import compute_checks
-from backend.demo.rails import hash_ip
+from backend.demo.rails import client_ip, hash_ip
 from backend.demo.scenarios import (
     NAME_POOL, RELATIVE_DATES, ORDER_STATUSES, SCENARIOS, COMMON_PROMPTS,
     MAX_ORDERS_PER_CUSTOMER, scenario_by_id, product_id_for,
@@ -91,8 +93,9 @@ async def create_customer(
     body: CreateDemoCustomerRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
+    tester: Optional[Tester] = Depends(current_tester),
 ):
-    ip_hash = hash_ip(request.client.host if request.client else None)
+    ip_hash = hash_ip(client_ip(request))
     recent = await count_recent_demo_customers(db, ip_hash, hours=24)
     if recent >= settings.demo_max_customers_per_ip_per_day:
         raise HTTPException(
@@ -113,9 +116,13 @@ async def create_customer(
     try:
         customer = await create_demo_customer(
             db, body.name, orders, ip_hash=ip_hash, scenario_id=scenario_id,
+            tester_id=tester.id if tester else None,
         )
     except DemoValidationError as e:
         raise HTTPException(status_code=422, detail={"code": "invalid_request", "message": str(e)})
+    log_event(db, "customer_created", tester=tester, ip_hash=ip_hash,
+              customer_id=customer.id, scenario_id=scenario_id)
+    await db.commit()
 
     customer = await load_customer(db, customer.id)
     data = serialize_customer(customer)
@@ -124,20 +131,25 @@ async def create_customer(
 
 
 @router.get("/demo/customer/{customer_id}")
-async def get_customer(customer_id: str, db: AsyncSession = Depends(get_db)):
+async def get_customer(customer_id: str, db: AsyncSession = Depends(get_db),
+                       tester: Optional[Tester] = Depends(current_tester)):
     customer = await load_customer(db, customer_id)
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
+    check_owner(tester, customer.tester_id, "Customer not found")
     data = serialize_customer(customer)
     data["suggested_prompts"] = _suggested_prompts(data["scenario_id"])
     return data
 
 
 @router.get("/demo/rules")
-async def demo_rules(customer_id: Optional[str] = None, db: AsyncSession = Depends(get_db)):
+async def demo_rules(customer_id: Optional[str] = None, db: AsyncSession = Depends(get_db),
+                     tester: Optional[Tester] = Depends(current_tester)):
     customer = await load_customer(db, customer_id) if customer_id else None
     if customer_id and not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
+    if customer:
+        check_owner(tester, customer.tester_id, "Customer not found")
     return await rules_for(db, customer)
 
 
@@ -148,7 +160,8 @@ def _suggested_prompts(scenario_id: str) -> list:
 
 
 @router.get("/conversations/{conversation_id}/timeline")
-async def conversation_timeline(conversation_id: str, db: AsyncSession = Depends(get_db)):
+async def conversation_timeline(conversation_id: str, db: AsyncSession = Depends(get_db),
+                                tester: Optional[Tester] = Depends(current_tester)):
     """Everything the chat page needs to render or replay a conversation:
     customer, messages, per-turn pipeline events, totals and the checks."""
     result = await db.execute(
@@ -159,6 +172,7 @@ async def conversation_timeline(conversation_id: str, db: AsyncSession = Depends
     conversation = result.scalar_one_or_none()
     if not conversation:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    check_owner(tester, conversation.tester_id, "Conversation not found")
 
     customer = await load_customer(db, conversation.customer_id)
     customer_data = None

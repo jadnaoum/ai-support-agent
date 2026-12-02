@@ -90,6 +90,7 @@ async def count_recent_demo_customers(db: AsyncSession, ip_hash: str, hours: int
 
 async def create_demo_customer(
     db: AsyncSession, name: str, orders: list, ip_hash: str = "", scenario_id: str = "",
+    tester_id: "str | None" = None,
 ) -> Customer:
     name = validate_name(name)
     specs = normalize_orders(orders)
@@ -112,6 +113,7 @@ async def create_demo_customer(
             "ip_hash": ip_hash,
             "scenario_id": scenario_id,
         },
+        tester_id=tester_id,
     )
     db.add(customer)
     await db.flush()

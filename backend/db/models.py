@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from sqlalchemy import (
     Column, String, Integer, Float, Boolean, Text, DateTime,
-    ForeignKey, Numeric, Index
+    ForeignKey, Numeric, Index, Date
 )
 from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.dialects.postgresql import UUID, JSONB
@@ -19,6 +19,49 @@ def new_uuid():
     return str(uuid.uuid4())
 
 
+class Tester(Base):
+    """A person invited to try the online demo (scripts/testers.py manages them)."""
+    __tablename__ = "testers"
+
+    id = Column(UUID(as_uuid=False), primary_key=True, default=new_uuid)
+    username = Column(String, unique=True, nullable=False)  # stored lower-case
+    password_hash = Column(String, nullable=False)          # backend/auth/passwords.py
+    is_active = Column(Boolean, nullable=False, default=True)
+    is_admin = Column(Boolean, nullable=False, default=False)
+    session_version = Column(Integer, nullable=False, default=1)  # bumped on reset/disable: logs out old sessions
+    note = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    last_login_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class TesterEvent(Base):
+    """Who did what: logins, failed logins, customers and conversations
+    created, limits hit. Ids are plain strings (no FKs) so purging demo
+    customers never touches this history."""
+    __tablename__ = "tester_events"
+
+    id = Column(UUID(as_uuid=False), primary_key=True, default=new_uuid)
+    tester_id = Column(UUID(as_uuid=False), nullable=True)  # null: failed login for an unknown username
+    kind = Column(String, nullable=False)
+    detail = Column(JSONB, nullable=False, default=dict)
+    ip_hash = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        Index("idx_tester_events_tester", "tester_id", "created_at"),
+    )
+
+
+class DailySpend(Base):
+    """Measured agent cost per UTC day, for the site-wide daily budget."""
+    __tablename__ = "daily_spend"
+
+    day = Column(Date, primary_key=True)
+    cost_usd = Column(Numeric(12, 6), nullable=False, default=0)
+    turns = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
 class Customer(Base):
     __tablename__ = "customers"
 
@@ -27,6 +70,7 @@ class Customer(Base):
     email = Column(String, unique=True, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     metadata_ = Column("metadata", JSONB, default=dict)
+    tester_id = Column(UUID(as_uuid=False), ForeignKey("testers.id"), nullable=True, index=True)  # demo customer's owner
 
     orders = relationship("Order", back_populates="customer")
     conversations = relationship("Conversation", back_populates="customer")
@@ -118,6 +162,7 @@ class Conversation(Base):
     csat_score = Column(Integer, nullable=True)  # 1-5
     csat_comment = Column(Text, nullable=True)
     csat_tags = Column(JSONB, nullable=True)  # list of CSAT_TAGS values (backend/routers/webhooks.py)
+    tester_id = Column(UUID(as_uuid=False), ForeignKey("testers.id"), nullable=True, index=True)
 
     customer = relationship("Customer", back_populates="conversations")
     messages = relationship("Message", back_populates="conversation")

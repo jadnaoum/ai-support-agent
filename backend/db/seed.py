@@ -365,9 +365,16 @@ async def seed_conversations(db: AsyncSession, orders_data: list[dict]) -> None:
     print(f"  Seeded {len(convos)} conversations")
 
 
-async def main() -> None:
+async def main(products_only: bool = False) -> None:
     print("Running seed script...")
     async with AsyncSessionLocal() as db:
+        if products_only:
+            # Online deploy: the demo scenarios need the catalog, but not the
+            # dev customers, orders and conversations.
+            print("Seeding products...")
+            await seed_products(db)
+            print("Seed complete (products only).")
+            return
         print("Seeding customers...")
         await seed_customers(db)
         print("Seeding products...")
@@ -382,4 +389,5 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    import sys
+    asyncio.run(main(products_only="--products-only" in sys.argv[1:]))

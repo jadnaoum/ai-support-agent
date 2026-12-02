@@ -19,6 +19,13 @@ export class ApiError extends Error {
   }
 }
 
+export const LOGIN_REQUIRED_EVENT = 'auth:login-required'
+
+export interface Me {
+  auth_required: boolean
+  tester: { username: string; is_admin: boolean } | null
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response
   try {
@@ -37,12 +44,22 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       /* non-JSON error body */
     }
-    throw new ApiError(res.status, detail)
+    const err = new ApiError(res.status, detail)
+    // Session expired or logged out elsewhere: the app shows the login page.
+    if (res.status === 401 && err.code === 'login_required') window.dispatchEvent(new Event(LOGIN_REQUIRED_EVENT))
+    throw err
   }
   return (await res.json()) as T
 }
 
 export const api = {
+  me: () => request<Me>('/api/auth/me'),
+  login: (username: string, password: string) =>
+    request<{ username: string; is_admin: boolean }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
   catalog: () => request<Catalog>('/api/demo/catalog'),
   products: () => request<Product[]>('/api/products'),
   createCustomer: (body: { name: string; scenario_id?: string; orders?: OrderSpec[] }) =>
@@ -83,6 +100,20 @@ export function friendlyError(e: unknown): string {
       return "You've created a lot of demo accounts today. Try again tomorrow."
     case 'invalid_request':
       return e.message
+    case 'tester_message_cap':
+      return "You've reached today's message limit for the demo. It resets at midnight UTC."
+    case 'tester_conversation_cap':
+      return "You've started the most chats allowed for today. The limit resets at midnight UTC."
+    case 'demo_paused':
+      return 'The demo has reached its budget for today and is paused until midnight UTC.'
+    case 'turn_already_ran':
+      return 'That message was already answered. Send a new one to continue.'
+    case 'bad_login':
+      return 'Wrong username or password.'
+    case 'login_locked':
+      return 'Too many failed attempts. Wait a few minutes and try again.'
+    case 'login_required':
+      return 'Please log in again.'
   }
   if (e.status === 0) return 'Could not reach the backend. Is the server running?'
   if (e.status === 429) return 'The demo is busy right now. Give it a moment and try again.'

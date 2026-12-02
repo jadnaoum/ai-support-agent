@@ -6,7 +6,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.session import get_db
-from backend.db.models import Conversation
+from backend.db.models import Conversation, Tester
+from backend.auth.deps import current_tester, check_owner
 
 router = APIRouter(prefix="/api", tags=["webhooks"])
 
@@ -57,6 +58,7 @@ class CSATResponse(BaseModel):
 async def submit_csat(
     body: CSATRequest,
     db: AsyncSession = Depends(get_db),
+    tester: Optional[Tester] = Depends(current_tester),
 ):
     result = await db.execute(
         select(Conversation).where(Conversation.id == body.conversation_id)
@@ -64,6 +66,7 @@ async def submit_csat(
     conversation = result.scalar_one_or_none()
     if not conversation:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    check_owner(tester, conversation.tester_id, "Conversation not found")
     if conversation.status == "active":
         raise HTTPException(status_code=400, detail="Cannot rate an active conversation")
     if conversation.csat_score is not None:

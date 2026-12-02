@@ -1,6 +1,6 @@
 # Launch plan: putting the support agent online for testers
 
-Drafted 2026-12-01. Nothing here is built yet.
+Drafted 2026-12-01. **Phases 1–4 are done** (Phase 1 by Jad; Phases 2–4 built 2026-12-01 on branch `launch-tester-logins`, see "Build status" below). Phases 5–7 are not started.
 
 **Goal:** a small group of invited testers can use the demo (Setup page → chat) on a public URL. Secrets stay safe, spend has a hard cap, every action is tied to a named tester, and abuse can't run up the bill or expose other people's data.
 
@@ -19,6 +19,37 @@ The test endpoint is off unless `APP_ENV=test`, and `.env` has never been commit
 - **The per-IP cap doesn't work behind Railway's proxy.** Uvicorn sees the proxy's IP, so every visitor shares one cap.
 
 Steps marked **(Jad)** are account or console tasks only you can do. The rest is code.
+
+## Build status (2026-12-01)
+
+Built on `launch-tester-logins` (not committed or deployed yet). Logins, caps and the budget switch on automatically when `APP_ENV=production`; locally they stay off unless `AUTH_ENABLED=true`, so dev, tests and evals are unchanged.
+
+**Phase 2: security**
+- Done: in production `/docs`, `/redoc` and `/openapi.json` are off, and CORS is off (the frontend is served by the app itself).
+- Done: the app refuses to start on Railway unless `APP_ENV=production`, and refuses to start with logins on and no `SESSION_SECRET` of at least 32 characters.
+- Done differently: the visitor's IP comes from the last `X-Forwarded-For` entry (the one Railway's proxy adds) in `client_ip()` in `backend/demo/rails.py`, not from uvicorn's `--proxy-headers`. Uvicorn's option would trust the first entry, which the visitor can fake.
+- Done differently: the secret scan used a key-pattern search over every file and the whole git history (no keys found) instead of gitleaks. A test (`test_frontend_reads_no_build_time_env`) fails the suite if the frontend ever reads `import.meta.env`.
+
+**Phase 3: tester logins**
+- Done: migration 007 adds `testers`, `tester_events` (who did what), `daily_spend`, and `tester_id` on customers and conversations.
+- Done: `python -m scripts.testers add|reset|disable|enable|list`. `add` and `reset` print a generated password once. `list` shows messages today and in total, cost and last login.
+- Done: `/api/auth/login`, `/api/auth/logout`, `/api/auth/me`, and a signed HttpOnly cookie (Secure in production, SameSite=Lax, 7 days). A reset or disable logs out old sessions.
+- Done: every API route needs a login except `/health` and `/api/auth/*`. Admin routes (`/api/customers`, `/api/conversations`, `/api/metrics`) also need the admin flag.
+- Done: customers and conversations belong to the tester who created them. Another tester's id gets "not found". Admins can open everything.
+- Done: events logged are login, failed login, customer created, conversation started, and limit hit. Guard blocks are already in each conversation's audit rows, which are now tied to a tester through the conversation.
+- Done: 5 failed logins per username or per IP lock that username or IP for 15 minutes.
+- Done differently: passwords use PBKDF2-SHA256 with 600,000 iterations (standard library), not argon2. The local Python has no scrypt, and argon2 would be a new dependency.
+- Done: a login page with the notice from Phase 6.1 (fake orders, no real personal details, messages go to Anthropic and are logged, no real person behind a handoff), and a "Logged in as … / Log out" pill.
+
+**Phase 4: limits**
+- Done: per tester per UTC day, 50 messages and 10 conversations (admins exempt).
+- Done: a site-wide budget of $15 per UTC day. Each turn's measured cost (or $0.03 if a turn made LLM calls that weren't priced) is added to `daily_spend`. At the limit, new chats and messages are refused with "the demo is paused until midnight UTC". No agent message is involved.
+- Added: re-opening the chat stream for a message that was already answered is refused. Before, it re-ran (and re-billed) the agent outside every message cap.
+- The frontend shows a readable message for each limit.
+
+**Tests:** 451 pass, including 19 new ones in `tests/test_demo/test_tester_logins.py`. Migration 007 was checked up, down and up again on a throwaway database. The login, chat start and logout were checked in the browser with logins on.
+
+**Settings** (all optional; the defaults are the values above): `TESTER_MAX_MESSAGES_PER_DAY`, `TESTER_MAX_CONVERSATIONS_PER_DAY`, `DAILY_BUDGET_USD`, `UNMEASURED_TURN_COST_USD`, `LOGIN_MAX_FAILURES`, `LOGIN_LOCKOUT_MINUTES`, `SESSION_MAX_AGE_DAYS`.
 
 ---
 
@@ -112,8 +143,14 @@ Step-by-step walkthrough of these four tasks: see "Phase 1 walkthrough" at the e
 1. **Get the branch ready:**
    - commit the current work from both sessions
    - merge to `main`
-   - run the **full suite with the guard on** (release rule; ask about guard on/off first)
+   - ~~run the full suite with the guard on~~: **skipped for this release (Jad, 2026-12-01)**. The launch work doesn't change agent behaviour, and evals run with logins off.
 2. **Deploy to Railway from `main`.**
+   - In `app` → **Settings → Source**, connect `jadnaoum/ai-support-agent` on `main`. The first deploy runs the migrations.
+   - Open a shell in the app service (`railway ssh`, or the service's shell in the dashboard) and run:
+     - `python -m backend.ingestion.ingest` (loads the KB; uses the OpenAI key)
+     - `python -m backend.db.seed --products-only` (the catalog the demo scenarios use; no dev customers or conversations)
+     - `python -m scripts.testers add jad --admin`, then one `add` per tester.
+   - **Settings → Networking → Generate domain.**
 3. **Smoke test online:**
    - log in as a test tester and run one conversation per scenario
    - check that the limits trigger
@@ -170,7 +207,7 @@ The code still has open admin routes and no login, so **don't connect the GitHub
 1. Sign in at **railway.com**, choose **New Project → Empty project**, and name it `support-agent-online`.
 2. In the project, **+ Create → Template**, search for **pgvector**, and deploy the Postgres-with-pgvector template. Railway's plain Postgres doesn't include the pgvector extension the KB search needs.
 3. **+ Create → Empty service**, named `app`. This is where the code goes later. Open its **Variables** tab and add the variables below. Each `${{pgvector.X}}` is a reference to the database service. Use your database service's actual name if it isn't `pgvector`; Railway's autocomplete helps.
-   - `DATABASE_URL` = `postgresql+asyncpg://${{pgvector.PGUSER}}:${{pgvector.PGPASSWORD}}@${{pgvector.PGHOST}}:${{pgvector.PGPORT}}/${{pgvector.PGDATABASE}}`
+   - `DATABASE_URL` = `postgresql+asyncpg://${{pgvector.PGUSER}}:${{pgvector.PGPASSWORD}}@${{pgvector.PGHOST_PRIVATE}}:${{pgvector.PGPORT_PRIVATE}}/${{pgvector.PGDATABASE}}` (the `_PRIVATE` host and port: in this template, `PGHOST`/`PGPORT` are the public proxy)
    - `DATABASE_URL_SYNC` = the same with `postgresql+pg8000://` at the start
    - `ANTHROPIC_API_KEY` = the key from A
    - `OPENAI_API_KEY` = your existing OpenAI key (see B)
@@ -182,8 +219,9 @@ The code still has open admin routes and no login, so **don't connect the GitHub
    - `LANGCHAIN_API_KEY` = see D
    - `LANGCHAIN_PROJECT` = `ai-support-agent-online`
    - `SESSION_SECRET` = a long random string. Generate one in Terminal: `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`
-4. Under **Project settings → Usage**, set a Railway **usage limit** (e.g. $20/month) so hosting can't run away either.
-5. Later, when the build is done: in `app` → **Settings → Source**, connect `jadnaoum/ai-support-agent` on `main`, then **Settings → Networking → Generate domain**.
+4. The pgvector template (image `pgvector/pgvector:pg18`) turns on a public TCP proxy. Once it's running, open `pgvector` → **Settings → Networking** and delete the TCP proxy, so the database is reachable only from inside the project. Add it back for a moment if you ever need to connect from the Mac.
+5. Under **Project settings → Usage**, set a Railway **usage limit** (e.g. $20/month) so hosting can't run away either.
+6. Later, when the build is done: in `app` → **Settings → Source**, connect `jadnaoum/ai-support-agent` on `main`, then **Settings → Networking → Generate domain**.
 
 The variables for limits and budget get added when the code that reads them exists. Their names will be listed here.
 

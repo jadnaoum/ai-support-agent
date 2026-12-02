@@ -13,7 +13,9 @@ from sse_starlette.sse import EventSourceResponse, ServerSentEvent
 
 from backend.config import get_settings
 from backend.db.session import get_db
-from backend.db.models import Conversation, Message, Customer, AuditLog, Turn
+from backend.db.models import Conversation, Message, Customer, AuditLog, Turn, Tester
+from backend.auth.deps import current_tester, check_owner
+from backend import limits
 from backend.agents.state import AgentState
 from backend.tools.customer_tools import get_customer_context
 from backend.demo.rails import TurnGate
@@ -67,6 +69,7 @@ async def _persist_turn(db: AsyncSession, conversation_id: str, payload: dict,
             context_summary=payload.get("context_summary"),
             error=payload.get("error"),
         ))
+        await limits.add_spend(db, limits.turn_cost(payload))  # site-wide daily budget
         await db.commit()
     except Exception:
         logger.exception("Failed to persist turn for conversation %s", conversation_id)
@@ -159,6 +162,7 @@ def greeting_for(name: str) -> str:
 async def create_conversation(
     body: NewConversationRequest,
     db: AsyncSession = Depends(get_db),
+    tester: Optional[Tester] = Depends(current_tester),
 ):
     result = await db.execute(
         select(Customer).where(Customer.id == body.customer_id)
@@ -166,11 +170,15 @@ async def create_conversation(
     customer = result.scalar_one_or_none()
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
+    check_owner(tester, customer.tester_id, "Customer not found")
+    await limits.check_budget(db, tester)
+    await limits.check_conversation_cap(db, tester)
 
     conversation = Conversation(
         id=str(uuid.uuid4()),
         customer_id=body.customer_id,
         status="active",
+        tester_id=tester.id if tester else None,
     )
     db.add(conversation)
     await db.flush()
@@ -184,6 +192,8 @@ async def create_conversation(
         agent_type="greeting",
         content=greeting_for(customer.name),
     ))
+    limits.log_event(db, "conversation_started", tester=tester,
+                     conversation_id=conversation.id, customer_id=customer.id)
     await db.commit()
     await db.refresh(conversation)
     return NewConversationResponse(conversation_id=conversation.id)
@@ -198,6 +208,7 @@ class EndConversationResponse(BaseModel):
 async def end_conversation(
     conversation_id: str,
     db: AsyncSession = Depends(get_db),
+    tester: Optional[Tester] = Depends(current_tester),
 ):
     """Visitor ended the chat. Active → resolved (so CSAT is accepted);
     escalated/resolved conversations are left as they are."""
@@ -207,6 +218,7 @@ async def end_conversation(
     conversation = result.scalar_one_or_none()
     if not conversation:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    check_owner(tester, conversation.tester_id, "Conversation not found")
     if conversation.status == "active":
         conversation.status = "resolved"
         conversation.ended_at = datetime.now(timezone.utc)
@@ -218,6 +230,7 @@ async def end_conversation(
 async def send_message(
     body: SendMessageRequest,
     db: AsyncSession = Depends(get_db),
+    tester: Optional[Tester] = Depends(current_tester),
 ):
     result = await db.execute(
         select(Conversation).where(Conversation.id == body.conversation_id)
@@ -225,6 +238,7 @@ async def send_message(
     conversation = result.scalar_one_or_none()
     if not conversation:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    check_owner(tester, conversation.tester_id, "Conversation not found")
     if conversation.customer_id != body.customer_id:
         raise HTTPException(status_code=403, detail="Customer does not own this conversation")
     if conversation.status != "active":
@@ -247,6 +261,8 @@ async def send_message(
             status_code=429,
             detail={"code": "conversation_cap", "max_messages": settings.demo_max_messages_per_conversation},
         )
+    await limits.check_budget(db, tester)
+    await limits.check_message_cap(db, tester)
 
     message = Message(
         id=str(uuid.uuid4()),
@@ -268,6 +284,7 @@ async def send_message(
 async def stream_response(
     conversation_id: str,
     db: AsyncSession = Depends(get_db),
+    tester: Optional[Tester] = Depends(current_tester),
 ):
     """SSE endpoint — streams agent response tokens, then persists Message + AuditLog."""
     # 1. Validate conversation exists
@@ -277,6 +294,7 @@ async def stream_response(
     conversation = result.scalar_one_or_none()
     if not conversation:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    check_owner(tester, conversation.tester_id, "Conversation not found")
 
     # 1a. Escalated conversations no longer run the agent. A human owns the
     # conversation from here — running the graph again would let the bot act
@@ -299,6 +317,14 @@ async def stream_response(
     latest_msg = result.scalar_one_or_none()
     if not latest_msg:
         raise HTTPException(status_code=422, detail="No customer message found in conversation")
+    # Each customer message runs the agent once. Re-opening the stream would
+    # otherwise re-run (and re-bill) the same message outside every message cap.
+    already_ran = await db.execute(
+        select(Turn.id).where(Turn.customer_message_id == latest_msg.id).limit(1)
+    )
+    if already_ran.first():
+        raise HTTPException(status_code=409, detail={"code": "turn_already_ran"})
+    await limits.check_budget(db, tester)
     # Plain values: a rollback on the failure path expires ORM instances, and
     # touching an expired attribute inside the generator would try lazy IO.
     latest_msg_id = latest_msg.id

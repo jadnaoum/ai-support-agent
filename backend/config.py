@@ -37,11 +37,33 @@ class Settings(BaseSettings):
     demo_max_customers_per_ip_per_day: int = 20
     demo_customer_ttl_hours: int = 24           # purge_demo_customers.py default
 
+    # Online launch (docs/launch_plan.md). Logins, per-tester caps and the daily
+    # budget are always on in production; elsewhere only with AUTH_ENABLED=true,
+    # so local dev, tests and evals are unchanged.
+    auth_enabled: bool = False
+    session_secret: str = ""                    # signs the session cookie; required when auth is on
+    session_max_age_days: int = 7
+    cors_origins: str = "http://localhost:5173"  # comma-separated; unused in production (same origin)
+    tester_max_messages_per_day: int = 50       # per tester, UTC day; admins are exempt
+    tester_max_conversations_per_day: int = 10
+    daily_budget_usd: float = 15.0              # whole site, UTC day; chat pauses when reached
+    unmeasured_turn_cost_usd: float = 0.03      # counted toward the budget when a turn's cost wasn't measured
+    login_max_failures: int = 5                 # per username and per IP, within the lockout window
+    login_lockout_minutes: int = 15
+
     # LangSmith tracing
     langchain_tracing_v2: bool = False
     langchain_api_key: str = ""
     langchain_project: str = "ai-support-agent"
     langchain_endpoint: str = "https://api.smith.langchain.com"
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env == "production"
+
+    @property
+    def auth_required(self) -> bool:
+        return self.is_production or self.auth_enabled
 
     class Config:
         env_file = ".env"

@@ -58,6 +58,20 @@ class TurnGate:
             sem.release()
 
 
+def client_ip(request) -> Optional[str]:
+    """The visitor's address. In production the app only receives traffic
+    through Railway's proxy, so `request.client` is the proxy; the visitor is
+    the address the proxy appended LAST to X-Forwarded-For. (Earlier entries
+    come from the visitor and can be forged, so they are ignored.)"""
+    from backend.config import get_settings  # noqa: PLC0415
+    if get_settings().is_production:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        last = forwarded.split(",")[-1].strip()
+        if last:
+            return last
+    return request.client.host if request.client else None
+
+
 def hash_ip(ip: Optional[str]) -> str:
     """Stable, non-reversible key for per-IP caps. Stored in customer metadata
     instead of the raw address."""
