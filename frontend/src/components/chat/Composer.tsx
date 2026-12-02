@@ -37,10 +37,7 @@ export function Composer({
               key={s}
               type="button"
               disabled={busy}
-              onClick={() => {
-                setText(s)
-                inputRef.current?.focus()
-              }}
+              onClick={() => onSend(s)}
               className="rounded-full border border-neutral-200 bg-white px-2.5 py-1 text-xs text-neutral-600 hover:border-neutral-400 disabled:opacity-50"
             >
               {s}

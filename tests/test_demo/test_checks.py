@@ -59,10 +59,12 @@ def test_policy_grounding_counts_rejections():
     reject = {"type": "tool_call", "tool": "check_return_eligibility", "success": False, "confirmation_required": False}
     kb = {"type": "kb_retrieval", "articles": ["Returns"], "chunks": 1}
     c = _by_id(compute_checks([_turn([IG, reject, kb, OG]), _turn([IG, reject, OG])]))
-    assert c["policy_grounded"]["status"] == "fail"
-    assert c["policy_grounded"]["text"] == "Policy answers grounded in KB for 1 of 2 policy turns"
-    c = _by_id(compute_checks([_turn([IG, reject, kb, OG])]))
     assert c["policy_grounded"]["status"] == "pass"
+    assert c["policy_grounded"]["text"] == "Policy answers backed by the tools · KB also used on 1 of 2"
+    # No KB search at all is not a failure: the tool's result is the policy.
+    c = _by_id(compute_checks([_turn([IG, reject, OG]), _turn([IG, reject, OG])]))
+    assert c["policy_grounded"]["status"] == "na"
+    assert c["policy_grounded"]["text"] == "Policy decisions came from the tools · no KB needed"
 
 
 def test_pii_detection():

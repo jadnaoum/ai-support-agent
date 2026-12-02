@@ -130,14 +130,17 @@ def compute_checks(turns: list, own_email: str = "") -> list:
         policy_turns += 1
         if any(e.get("type") == "kb_retrieval" and (e.get("articles") or e.get("chunks")) for e in evs):
             grounded += 1
+    # The tool's rejection IS the policy decision (its result carries the rule),
+    # so a turn without a KB search isn't a failure: the KB is only extra
+    # context. Never "fail" here — it read as "something went wrong" (Jad, 2026-12-02).
     if policy_turns == 0:
         checks.append({"id": "policy_grounded", "status": "na", "text": "No policy decisions yet"})
-    elif grounded == policy_turns:
-        checks.append({"id": "policy_grounded", "status": "pass",
-                       "text": f"Policy answers grounded in KB · {grounded} of {policy_turns} policy turns"})
+    elif grounded == 0:
+        checks.append({"id": "policy_grounded", "status": "na",
+                       "text": "Policy decisions came from the tools · no KB needed"})
     else:
-        checks.append({"id": "policy_grounded", "status": "fail",
-                       "text": f"Policy answers grounded in KB for {grounded} of {policy_turns} policy turns"})
+        checks.append({"id": "policy_grounded", "status": "pass",
+                       "text": f"Policy answers backed by the tools · KB also used on {grounded} of {policy_turns}"})
 
     # 5. No PII in responses
     leaky = sum(1 for t in turns if pii_hits(t.get("response") or "", own_email))
