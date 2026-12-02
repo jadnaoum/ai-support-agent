@@ -64,6 +64,10 @@ async def action_service_node(state: AgentState, config: dict) -> dict:
                         **params,
                     )
                 except Exception as e:
+                    # A failed write leaves the session unusable; roll back so the
+                    # unhandled_error escalation can still record the handoff.
+                    if db is not None:
+                        await db.rollback()
                     result = {"success": False, "error": f"Action failed: {str(e)}", "unhandled_error": True}
 
     # Resolve the order_id that was actually used (may differ from params when LLM omitted it).

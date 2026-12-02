@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from sqlalchemy import (
     Column, String, Integer, Float, Boolean, Text, DateTime,
-    ForeignKey, Numeric, Index, Date
+    ForeignKey, Numeric, Index, Date, CheckConstraint
 )
 from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.dialects.postgresql import UUID, JSONB
@@ -93,12 +93,27 @@ class Product(Base):
     order_items = relationship("OrderItem", back_populates="product")
 
 
+ORDER_STATUSES = (
+    "placed", "processing", "shipped", "delivered",
+    "return_in_progress", "returned", "cancelled", "refunded",
+)
+
+
 class Order(Base):
     __tablename__ = "orders"
+    # Same constraint the migrations create (003, widened in 008), so the
+    # model-built test schema rejects an unknown status just like production.
+    __table_args__ = (
+        CheckConstraint(
+            "status IN (" + ", ".join(f"'{s}'" for s in ORDER_STATUSES) + ")",
+            name="orders_status_check",
+        ),
+        Index("idx_orders_customer", "customer_id"),
+    )
 
     id = Column(UUID(as_uuid=False), primary_key=True, default=new_uuid)
     customer_id = Column(UUID(as_uuid=False), ForeignKey("customers.id"), nullable=False)
-    status = Column(String, nullable=False)  # placed, processing, shipped, delivered, return_in_progress, returned, cancelled, refunded
+    status = Column(String, nullable=False)  # one of ORDER_STATUSES
     total_amount = Column(Numeric(10, 2), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -107,10 +122,6 @@ class Order(Base):
     customer = relationship("Customer", back_populates="orders")
     items = relationship("OrderItem", back_populates="order")
     refunds = relationship("Refund", back_populates="order")
-
-    __table_args__ = (
-        Index("idx_orders_customer", "customer_id"),
-    )
 
 
 class OrderItem(Base):

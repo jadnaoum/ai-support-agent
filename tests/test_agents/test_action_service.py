@@ -225,3 +225,31 @@ async def test_initiate_return_succeeds_with_prior_confirmation(db, customer, de
     entry = result["actions_taken"][-1]
     assert entry["order_id"] == delivered_order_for_return.id
     assert entry["confirmation_required"] is False
+
+
+# ---------------------------------------------------------------------------
+# A tool crash mid-write must leave the session usable (2026-12-02 smoke test:
+# initiate_return hit orders_status_check, and the unhandled_error escalation
+# then crashed on PendingRollbackError, so the customer got a blank reply).
+# ---------------------------------------------------------------------------
+
+async def test_tool_crash_rolls_back_session(db: AsyncSession, customer, order, monkeypatch):
+    from sqlalchemy import select
+    from backend.tools.registry import TOOL_REGISTRY
+
+    order_id = order.id
+    await db.commit()
+
+    async def bad_write(db, customer_id, **kw):
+        o = await db.get(Order, order_id)
+        o.status = "not_a_status"
+        await db.flush()  # CheckViolationError
+        return {"success": True}
+
+    monkeypatch.setattr(TOOL_REGISTRY["track_order"], "handler", bad_write)
+    state = make_state("track_order", {"order_id": order_id}, customer_id=customer.id)
+    out = await action_service_node(state, {"configurable": {"db": db}})
+
+    assert out["action_results"][-1]["unhandled_error"] is True
+    # The session works again, so the escalation side effects can run.
+    assert (await db.execute(select(Order.status).where(Order.id == order_id))).scalar_one() == "placed"
