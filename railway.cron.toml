@@ -1,0 +1,11 @@
+# Config for the "daily-report" cron service (same repo and image as "app").
+# In that service's settings, set Config-as-code file path to /railway.cron.toml.
+# 06:00 UTC = 07:00 Berlin in winter, 08:00 in summer.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+startCommand = "python -m scripts.daily_traffic_email"
+cronSchedule = "0 6 * * *"
+restartPolicyType = "NEVER"
