@@ -1,18 +1,25 @@
 """Morning email: what testers did on the online demo yesterday.
 
-Runs as a Railway cron job against the live database. Sends nothing when no
-tester (admins excluded) logged in or chatted that day — no empty emails.
+Runs inside the deployed app (`run_forever`, started at app startup when
+SMTP_PASSWORD is set): every morning after REPORT_HOUR it reports the day
+before, once — a `daily_report_sent` tester event marks the day as done, so
+restarts and redeploys don't resend. Sends nothing when no tester (admins
+excluded) logged in or chatted that day — no empty emails.
 
-    python -m scripts.daily_traffic_email --dry-run          # print, don't send
-    python -m scripts.daily_traffic_email --date 2026-12-02  # a specific day
+By hand, against the database it runs on:
 
-"Yesterday" is the calendar day in REPORT_TZ (default Europe/Berlin).
+    railway ssh --service app -- python -m backend.demo.daily_report --dry-run
+    railway ssh --service app -- python -m backend.demo.daily_report --date 2026-12-02
+
+"Yesterday" is the calendar day in REPORT_TZ (default Europe/Berlin);
+REPORT_HOUR (default 7) is the local hour from which it is sent.
 Mail goes out over SMTP: SMTP_USER / SMTP_PASSWORD (for Gmail, an app
 password), optional SMTP_HOST / SMTP_PORT (default smtp.gmail.com:587),
 REPORT_TO (recipient). One READ ONLY transaction.
 """
 import argparse
 import asyncio
+import logging
 import os
 import smtplib
 from collections import defaultdict
@@ -26,6 +33,8 @@ from backend.db.models import Conversation, Customer, Tester, TesterEvent, Turn
 from backend.db.session import AsyncSessionLocal
 
 SITE = "https://break-my-agent.up.railway.app"
+SENT_KIND = "daily_report_sent"
+log = logging.getLogger(__name__)
 
 
 async def collect(day: date, tz: ZoneInfo) -> dict:
@@ -138,12 +147,56 @@ def send(subject: str, body: str) -> None:
         smtp.send_message(msg)
 
 
+def _tz() -> ZoneInfo:
+    return ZoneInfo(os.environ.get("REPORT_TZ", "Europe/Berlin"))
+
+
+async def _already_done(day: date) -> bool:
+    async with AsyncSessionLocal() as db:
+        return (await db.execute(
+            select(func.count()).select_from(TesterEvent)
+            .where(TesterEvent.kind == SENT_KIND, TesterEvent.detail["day"].astext == str(day))
+        )).scalar_one() > 0
+
+
+async def _mark_done(day: date, sent: bool) -> None:
+    async with AsyncSessionLocal() as db:
+        db.add(TesterEvent(tester_id=None, kind=SENT_KIND, detail={"day": str(day), "sent": sent}))
+        await db.commit()
+
+
+async def report_once(now: datetime) -> None:
+    """Report yesterday if it's past REPORT_HOUR and not done yet."""
+    tz = _tz()
+    local = now.astimezone(tz)
+    if local.hour < int(os.environ.get("REPORT_HOUR", "7")):
+        return
+    day = local.date() - timedelta(days=1)
+    if await _already_done(day):
+        return
+    email = render(day, await collect(day, tz))
+    if email is not None:
+        await asyncio.get_running_loop().run_in_executor(None, send, *email)
+        log.info("daily report sent for %s", day)
+    await _mark_done(day, sent=email is not None)
+
+
+async def run_forever(interval_seconds: int = 900) -> None:
+    """Check every 15 minutes. A failed send is retried on the next check."""
+    while True:
+        try:
+            await report_once(datetime.now(_tz()))
+        except Exception:
+            log.exception("daily report failed; retrying in %ss", interval_seconds)
+        await asyncio.sleep(interval_seconds)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--date", help="Day to report (YYYY-MM-DD); default yesterday")
     parser.add_argument("--dry-run", action="store_true", help="Print the email instead of sending")
     args = parser.parse_args()
-    tz = ZoneInfo(os.environ.get("REPORT_TZ", "Europe/Berlin"))
+    tz = _tz()
     day = date.fromisoformat(args.date) if args.date else datetime.now(tz).date() - timedelta(days=1)
     email = render(day, asyncio.run(collect(day, tz)))
     if email is None:

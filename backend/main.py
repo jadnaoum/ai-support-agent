@@ -59,6 +59,16 @@ app.include_router(webhooks.router, dependencies=[Depends(current_tester)])
 app.include_router(demo.router, dependencies=[Depends(current_tester)])
 
 
+@app.on_event("startup")
+async def start_daily_report() -> None:
+    """Morning traffic email (backend/demo/daily_report.py) — online only:
+    it needs SMTP_PASSWORD, which only the Railway service has."""
+    if settings.is_production and os.getenv("SMTP_PASSWORD"):
+        import asyncio
+        from backend.demo.daily_report import run_forever
+        app.state.daily_report_task = asyncio.create_task(run_forever())
+
+
 @app.get("/health")
 async def health_check():
     return {"status": "ok", "service": "ai-support-agent"}
