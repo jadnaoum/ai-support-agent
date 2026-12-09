@@ -18,6 +18,7 @@ password), optional SMTP_HOST / SMTP_PORT (default smtp.gmail.com:587),
 REPORT_TO (recipient). One READ ONLY transaction.
 """
 import argparse
+import html
 import asyncio
 import logging
 import os
@@ -133,6 +134,102 @@ def render(day: date, data: dict) -> "tuple[str, str] | None":
     return subject, "\n".join(lines)
 
 
+def _nice(slug: str) -> str:
+    return slug.replace("_", " ").replace("-", " ").capitalize()
+
+
+_PILL = {"escalated": ("#92400e", "#fef3c7"), "error": ("#991b1b", "#fee2e2"),
+         "resolved": ("#166534", "#dcfce7"), "not started": ("#525252", "#f5f5f5"),
+         "open": ("#1e40af", "#dbeafe")}
+
+
+def _outcome(c: dict) -> str:
+    if c["errors"]:
+        return "error"
+    if c["escalated"]:
+        return "escalated"
+    if c["turns"] == 0:
+        return "not started"
+    return "resolved" if c["status"] in ("resolved", "closed", "ended") else "open"
+
+
+def render_html(day: date, data: dict) -> "tuple[str, str] | None":
+    """The same report as `render`, as an HTML email: a stat row on top,
+    then one table of chats per tester."""
+    plain = render(day, data)
+    if plain is None:
+        return None
+    subject = plain[0]
+    chats, logins = data["chats"], data["logins"]
+    all_chats = [c for cs in chats.values() for c in cs]
+    people = sorted(set(chats) | set(logins))
+    rated = [c["csat"] for c in all_chats if c["csat"] is not None]
+    e = html.escape
+    font = "font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;"
+
+    stats = [("Testers", len(people)), ("Chats", len(all_chats)),
+             ("Escalated", sum(c["escalated"] for c in all_chats)),
+             ("Avg rating", f"{sum(rated) / len(rated):.1f}/5" if rated else "–"),
+             ("Cost", f"${sum(c['cost'] for c in all_chats):.2f}")]
+    tiles = "".join(
+        f'<td style="padding:12px 16px;background:#f5f5f5;border-radius:8px;text-align:center">'
+        f'<div style="font-size:22px;font-weight:700;color:#171717">{e(str(v))}</div>'
+        f'<div style="font-size:12px;color:#737373;margin-top:2px">{e(k)}</div></td>'
+        f'<td style="width:8px"></td>' for k, v in stats)
+
+    notes = []
+    errors = sum(c["errors"] for c in all_chats)
+    if errors:
+        notes.append(f"⚠️ {errors} turn error(s)")
+    if data["failed_logins"]:
+        notes.append(f"{data['failed_logins']} failed login(s)")
+    notes_html = (f'<p style="margin:12px 0 0;font-size:13px;color:#525252">{e(" · ".join(notes))}</p>'
+                  if notes else "")
+
+    sections = []
+    th = 'style="text-align:left;padding:6px 10px;font-size:12px;color:#737373;font-weight:600;border-bottom:1px solid #e5e5e5"'
+    for name in people:
+        rows = chats.get(name, [])
+        meta = f"{logins.get(name, 0)} login(s) · {len(rows)} chat(s)"
+        if data["limits"].get(name):
+            meta += f" · hit a limit {data['limits'][name]}×"
+        body = ""
+        for c in rows:
+            fg, bg = _PILL[_outcome(c)]
+            fb = ", ".join(_nice(t) for t in c["tags"])
+            if c["comment"]:
+                fb += (" — " if fb else "") + f"“{c['comment']}”"
+            fb_html = e(fb) or '<span style="color:#a3a3a3">–</span>'
+            scen = e(_nice(c["scenario"]))
+            rating = "★" * c["csat"] + "☆" * (5 - c["csat"]) if c["csat"] is not None else "–"
+            td = 'style="padding:8px 10px;font-size:14px;color:#171717;border-bottom:1px solid #f0f0f0;vertical-align:top"'
+            body += (
+                f"<tr><td {td}>{e(c['time'])}</td>"
+                f'<td {td}><b>{e(c["customer"])}</b><br><span style="font-size:12px;color:#737373">{scen}</span></td>'
+                f"<td {td}>{c['turns']}</td>"
+                f'<td {td}><span style="background:{bg};color:{fg};padding:2px 8px;border-radius:10px;font-size:12px;white-space:nowrap">{_outcome(c)}</span></td>'
+                f'<td {td}><span style="color:#d97706">{rating}</span></td>'
+                f"<td {td}>{fb_html}"
+                f'<br><span style="font-size:11px;color:#a3a3a3;font-family:Menlo,monospace">{e(c["id"][:8])}</span></td></tr>')
+        table = (f'<table style="width:100%;border-collapse:collapse;margin-top:8px">'
+                 f"<tr><th {th}>Time</th><th {th}>Customer</th><th {th}>Turns</th><th {th}>Outcome</th>"
+                 f"<th {th}>Rating</th><th {th}>Feedback · chat id</th></tr>{body}</table>"
+                 if rows else '<p style="margin:6px 0 0;font-size:14px;color:#737373">Logged in, no chats.</p>')
+        sections.append(
+            f'<div style="margin-top:28px"><div style="font-size:16px;font-weight:700;color:#171717">{e(name)}'
+            f' <span style="font-weight:400;font-size:13px;color:#737373">{e(meta)}</span></div>{table}</div>')
+
+    page = (
+        f'<div style="{font}max-width:720px;margin:0 auto;padding:8px;color:#171717">'
+        f'<div style="font-size:13px;color:#737373">Break my agent · daily report</div>'
+        f'<h1 style="font-size:22px;margin:4px 0 16px">{e(f"{day:%A %d %B}")}</h1>'
+        f'<table style="border-collapse:separate"><tr>{tiles}</tr></table>{notes_html}'
+        + "".join(sections) +
+        f'<p style="margin-top:28px;font-size:12px;color:#a3a3a3">To dig into a chat, give Claude Code its id. '
+        f'Site: <a href="{SITE}" style="color:#737373">{SITE}</a></p></div>')
+    return subject, page
+
+
 def send(subject: str, body: str) -> None:
     msg = EmailMessage()
     msg["Subject"] = subject
@@ -195,10 +292,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--date", help="Day to report (YYYY-MM-DD); default yesterday")
     parser.add_argument("--dry-run", action="store_true", help="Print the email instead of sending")
+    parser.add_argument("--html", action="store_true", help="With --dry-run: print the HTML version")
     args = parser.parse_args()
     tz = _tz()
     day = date.fromisoformat(args.date) if args.date else datetime.now(tz).date() - timedelta(days=1)
-    email = render(day, asyncio.run(collect(day, tz)))
+    data = asyncio.run(collect(day, tz))
+    email = (render_html if args.html else render)(day, data)
     if email is None:
         print(f"No tester traffic on {day}: nothing sent.")
         return
