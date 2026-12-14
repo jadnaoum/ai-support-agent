@@ -21,6 +21,8 @@ railway ssh --service app -- python -m scripts.online_report --conversation <id>
 ```
 One READ ONLY transaction. Never run other commands against production from a review.
 
+For any other LangSmith read, go through `scripts/online_runs.py` (v2 API, `--project` for other projects). Don't call the SDK's `list_runs()` / `read_run()`: those endpoints are retired 2027-02-15.
+
 ## How to review
 - Same lens as eval failures: per turn, was the reply backed by the tool results / KB passages / earlier_context it had? Note which step went wrong (classifier, routing, tool result, KB retrieval, reply, guard).
 - Watch for the known patterns: agent-derived eligibility/dates (order-context.md), retractions of true facts, missing next steps.

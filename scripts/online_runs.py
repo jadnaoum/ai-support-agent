@@ -11,25 +11,63 @@ Every online turn is one root trace in the LangSmith project
 conversation id. A turn's output is the graph's final state: intent, tool
 calls and results, KB passages, earlier-turn context, escalation, reply.
 
-Uses LANGCHAIN_API_KEY / LANGCHAIN_ENDPOINT from .env. Traces are kept about
+Uses LANGCHAIN_API_KEY / LANGCHAIN_ENDPOINT from .env and LangSmith's v2 runs
+API (POST /api/v2/runs/query). The SDK's list_runs()/read_run() call the old
+/runs/query and /runs/{id} endpoints, retired 2027-02-15; the SDK versions
+with the new client.runs.query() need Python 3.11. Traces are kept about
 14 days on LangSmith — turn anything worth keeping into an eval case
 (scripts/export_conversation_case.py, run against the live DB).
 Ratings, tester names and cost live in the database: scripts/online_report.py.
 """
 import argparse
 import json
+import os
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
+import httpx
+from dateutil.parser import isoparse
 from dotenv import load_dotenv
 
 DEFAULT_PROJECT = "ai-support-agent-online"
+_SELECTS = ["ID", "TRACE_ID", "START_TIME", "END_TIME", "ERROR", "EXTRA", "OUTPUTS"]
 
 
-def _client():
+def _client() -> httpx.Client:
     load_dotenv(".env")
-    from langsmith import Client
-    return Client()
+    return httpx.Client(
+        base_url=os.environ.get("LANGCHAIN_ENDPOINT", "https://api.smith.langchain.com").rstrip("/"),
+        headers={"X-API-Key": os.environ["LANGCHAIN_API_KEY"]},
+        timeout=60,
+    )
+
+
+def _project_id(client: httpx.Client, project: str) -> str:
+    resp = client.get("/api/v1/sessions", params={"name": project})
+    resp.raise_for_status()
+    match = [p for p in resp.json() if p.get("name") == project]
+    if not match:
+        raise SystemExit(f"LangSmith project {project!r} not found.")
+    return match[0]["id"]
+
+
+def _utc(value: str) -> datetime:
+    """Naive UTC, as the old SDK returned it (keeps printed times unchanged)."""
+    return isoparse(value).astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _run(item: dict) -> SimpleNamespace:
+    """A v2 run as the attributes the rest of this script reads."""
+    return SimpleNamespace(
+        id=item["id"],
+        trace_id=item.get("trace_id") or item["id"],
+        start_time=_utc(item["start_time"]),
+        end_time=_utc(item["end_time"]) if item.get("end_time") else None,
+        error=item.get("error"),
+        extra=item.get("extra") or {},
+        outputs=item.get("outputs") or {},
+    )
 
 
 def _conversation_id(run) -> str:
@@ -47,12 +85,25 @@ def _last(state: dict, role: str) -> str:
     return ""
 
 
-def _root_runs(client, project: str, hours: float) -> list:
+def _root_runs(client: httpx.Client, project: str, hours: float) -> list:
     since = datetime.now(timezone.utc) - timedelta(hours=hours)
-    return sorted(
-        client.list_runs(project_name=project, is_root=True, start_time=since),
-        key=lambda r: r.start_time,
-    )
+    body = {
+        "project_ids": [_project_id(client, project)],
+        "is_root": True,
+        "min_start_time": since.isoformat(),
+        "selects": _SELECTS,
+        "page_size": 100,
+    }
+    runs = []
+    while True:
+        resp = client.post("/api/v2/runs/query", json=body)
+        resp.raise_for_status()
+        page = resp.json()
+        runs += [_run(item) for item in page.get("items") or []]
+        if not page.get("next_cursor"):
+            break
+        body["cursor"] = page["next_cursor"]
+    return sorted(runs, key=lambda r: r.start_time)
 
 
 def _group(runs) -> "OrderedDict[str, list]":
